@@ -198,7 +198,7 @@ async function loadDcMessages(channelId){
     [...msgs].reverse().forEach(m=>{
       const d=document.createElement('div');d.className='msg-item';
       const t=new Date(m.time*1000).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
-      const avatarHtml=m.avatar?'<img class="msg-avatar" src="'+m.avatar+'" onerror="this.style.display='none'">':'<div class="msg-avatar">'+escHtml((m.name||'?').charAt(0))+'</div>';
+      const avatarHtml=m.avatar?'<img class="msg-avatar" src="'+escHtml(m.avatar)+'" onerror="this.remove()">':'<div class="msg-avatar">'+escHtml((m.name||'?').charAt(0))+'</div>';
       d.innerHTML=avatarHtml+'<div class="msg-content"><div class="msg-name">'+escHtml(m.name)+'</div><div class="msg-body">'+escHtml((m.body||'').substring(0,200))+'</div><div class="msg-time">'+t+'</div></div>';
       preview.appendChild(d);
     });

@@ -1664,10 +1664,148 @@ app.get('/msg-post', (req,res) => {
   const path = require('path');
   const htmlPath = path.join(__dirname, 'msg-post.html');
   fs.readFile(htmlPath, 'utf-8', (err, data) => {
-    if(err){ res.status(500).send('msg-post.html not found'); return; }
+    if(err){ res.status(500).send('msg-post.html が見つからないよ。server.js と同じ場所にアップロードしてね'); return; }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(data);
   });
+});
+
+// ============================================================
+// YouTube WebSub コールバック
+// ============================================================
+function xmlUnescape(s){ return String(s||'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&'); }
+
+// GET: 購読確認（hub.challenge をそのまま返す）
+app.get('/websub/youtube', async(req,res)=>{
+  const mode = req.query['hub.mode'], challenge = req.query['hub.challenge'];
+  const leaseSeconds = req.query['hub.lease_seconds'], topic = req.query['hub.topic'] || '';
+  if((mode==='subscribe'||mode==='unsubscribe') && challenge){
+    const channelId = (topic.match(/channel_id=([^&]+)/)||[])[1];
+    try{
+      if(mode==='subscribe' && channelId){
+        // 登録されていないチャンネルの確認リクエストには応じない
+        const known = await dbQuery('SELECT 1 FROM youtube_subscriptions WHERE channel_id=$1',[channelId]);
+        if(!known.rowCount){ console.warn(`[YouTube] 未登録チャンネルの確認リクエストを拒否: ${channelId}`); return res.status(404).send(''); }
+        const lease = parseInt(leaseSeconds||432000);
+        await dbQuery('UPDATE youtube_subscriptions SET expires_at=$1, lease_seconds=$2 WHERE channel_id=$3',
+          [new Date(Date.now()+lease*1000).toISOString(), lease, channelId]);
+      }
+    }catch(e){ console.error('[YouTube] 購読確認の処理エラー:', e.message); }
+    console.log(`[YouTube] WebSub確認: mode=${mode} channel=${channelId} lease=${leaseSeconds}`);
+    return res.status(200).send(challenge);
+  }
+  res.status(404).send('');
+});
+
+// POST: 新着動画の通知（Atomフィード）
+app.post('/websub/youtube', express.text({type:['application/atom+xml','application/xml','text/xml']}), async(req,res)=>{
+  res.status(200).send('');
+  const xml = typeof req.body==='string' ? req.body : '';
+  const channelIdQuery = req.query.channel_id || '';
+  try{
+    const entryRe = /<entry>([\s\S]*?)<\/entry>/g;
+    let m;
+    while((m = entryRe.exec(xml)) !== null){
+      const block = m[1];
+      const videoId = (block.match(/<yt:videoId>([^<]*)<\/yt:videoId>/))?.[1] || (block.match(/<id>[^<]*:([^:<]+)<\/id>/))?.[1] || '';
+      if(!videoId) continue;
+      const channelId = channelIdQuery || (block.match(/<yt:channelId>([^<]*)<\/yt:channelId>/))?.[1] || '';
+      const title = xmlUnescape((block.match(/<title>([^<]*)<\/title>/))?.[1] || '');
+      const channelName = xmlUnescape((block.match(/<name>([^<]*)<\/name>/))?.[1] || '');
+      console.log(`[YouTube] 新着動画: ${videoId} "${title}"`);
+      await notifyYoutubeVideo({videoId, title, channelName, url:`https://www.youtube.com/watch?v=${videoId}`, channelId});
+    }
+  }catch(e){ console.error('[YouTube] 通知処理エラー:', e.message); }
+});
+
+// ============================================================
+// msg-post 用 Discord API
+// ============================================================
+// サーバー一覧
+app.get('/api/discord/guilds', (req,res)=>{
+  if(!discordClient) return res.status(503).json({status:'error',message:'Discord bot未起動'});
+  res.json([...discordClient.guilds.cache.values()].map(g=>({id:g.id,name:g.name})));
+});
+
+// チャンネル一覧（テキスト・アナウンス）
+app.get('/api/discord/channels', async(req,res)=>{
+  const {guild} = req.query;
+  if(!guild) return res.status(400).json({status:'error',message:'guildが必要です'});
+  if(!discordClient) return res.status(503).json({status:'error',message:'Discord bot未起動'});
+  try{
+    const g = await discordClient.guilds.fetch(guild).catch(()=>null);
+    if(!g) return res.status(404).json({status:'error',message:'サーバーが見つかりません'});
+    await g.channels.fetch();
+    res.json([...g.channels.cache.values()].filter(c=>c.type===0||c.type===5).sort((a,b)=>a.position-b.position).map(c=>({id:c.id,name:c.name})));
+  }catch(e){ res.status(500).json({status:'error',message:e.message}); }
+});
+
+// 絵文字一覧
+app.get('/api/discord/emojis', async(req,res)=>{
+  const {guild} = req.query;
+  if(!guild) return res.status(400).json({status:'error',message:'guildが必要です'});
+  if(!discordClient) return res.status(503).json({status:'error',message:'Discord bot未起動'});
+  try{
+    const g = discordClient.guilds.cache.get(guild);
+    if(!g) return res.json([]);
+    res.json([...g.emojis.cache.values()].map(e=>({id:e.id,name:e.name,url:e.imageURL(),code:`<${e.animated?'a':''}:${e.name}:${e.id}>`})));
+  }catch(e){ res.status(500).json({status:'error',message:e.message}); }
+});
+
+// チャンネルへ送信（スラッシュコマンド文字列などもそのまま送る）
+app.post('/api/discord/send', async(req,res)=>{
+  const {channelId, content} = req.body||{};
+  if(!channelId||!content) return res.status(400).json({status:'error',message:'channelIdとcontentは必須です'});
+  if(!discordClient) return res.status(503).json({status:'error',message:'Discord botが起動していません'});
+  try{
+    const ch = await discordClient.channels.fetch(channelId).catch(()=>null);
+    if(!ch) return res.status(404).json({status:'error',message:'チャンネルが見つかりません'});
+    await ch.send(content);
+    res.json({status:'success'});
+  }catch(e){ res.status(500).json({status:'error',message:e.message}); }
+});
+
+// DM送信
+app.post('/api/discord/dm', async(req,res)=>{
+  const {userId, content} = req.body||{};
+  if(!userId||!content) return res.status(400).json({status:'error',message:'userIdとcontentは必須です'});
+  if(!discordClient) return res.status(503).json({status:'error',message:'Discord botが起動していません'});
+  try{
+    const user = await discordClient.users.fetch(userId).catch(()=>null);
+    if(!user) return res.status(404).json({status:'error',message:'ユーザーが見つかりません'});
+    await user.send(content);
+    res.json({status:'success'});
+  }catch(e){ res.status(500).json({status:'error',message:e.message}); }
+});
+
+// ファイル付き送信（multipart/form-data。channelId か userId のどちらか）
+const multer = require('multer');
+const multerUpload = multer({storage:multer.memoryStorage(), limits:{fileSize:25*1024*1024}});
+app.post('/api/discord/send-with-files', multerUpload.array('files',10), async(req,res)=>{
+  if(!discordClient) return res.status(503).json({status:'error',message:'Discord botが起動していません'});
+  const {channelId, userId, content} = req.body||{};
+  const files = req.files||[];
+  if(!content && !files.length) return res.status(400).json({status:'error',message:'contentかファイルが必要です'});
+  try{
+    const { AttachmentBuilder:AB } = require('discord.js');
+    const payload = {};
+    if(content) payload.content = content;
+    // multerはファイル名をlatin1として読むため、日本語名が文字化けしないようUTF-8に戻す
+    const fixName = n => { const u = Buffer.from(n,'latin1').toString('utf8'); return u.includes('\ufffd') ? n : u; };
+    if(files.length) payload.files = files.map(f=>new AB(f.buffer,{name:fixName(f.originalname)}));
+    if(userId){
+      const user = await discordClient.users.fetch(userId).catch(()=>null);
+      if(!user) return res.status(404).json({status:'error',message:'ユーザーが見つかりません'});
+      await user.send(payload);
+    }else if(channelId){
+      const ch = await discordClient.channels.fetch(channelId).catch(()=>null);
+      if(!ch) return res.status(404).json({status:'error',message:'チャンネルが見つかりません'});
+      await ch.send(payload);
+    }else{
+      return res.status(400).json({status:'error',message:'channelIdまたはuserIdが必要です'});
+    }
+    res.json({status:'success'});
+  }catch(e){ res.status(500).json({status:'error',message:e.message}); }
 });
 
 // CWルーム一覧API
@@ -1707,7 +1845,7 @@ app.get('/api/discord/messages', async(req,res)=>{
       id:m.id,
       name:m.author.tag,
       avatar:m.author.displayAvatarURL(),
-      body:m.content||(m.embeds.length?'[Embed]':'')|(m.attachments.size?'[添付ファイル]':''),
+      body:[m.content, m.embeds.length?'[Embed]':'', m.attachments.size?'[添付ファイル]':''].filter(Boolean).join(' '),
       time:Math.floor(m.createdTimestamp/1000),
     })));
   }catch(e){res.status(500).json({status:'error',message:e.message});}
