@@ -31,12 +31,29 @@ textarea{height:100px;resize:vertical}
 .emoji-btn{background:#2d3748;border:none;cursor:pointer;padding:2px;border-radius:4px}
 .row{display:flex;gap:8px}
 .row>*{flex:1}
+
+.bbs-topic{background:#2d3748;border:1px solid #4a5568;border-radius:6px;padding:8px;font-size:13px;white-space:pre-wrap;word-break:break-word}
+.bbs-badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;margin-right:4px}
+.bbs-badge.ok{background:#2f855a}
+.bbs-badge.ng{background:#c53030}
+.bbs-post{border-bottom:1px solid #3a4658;padding-bottom:6px}
+.bbs-post.deleted{opacity:.5}
+.bbs-head{font-size:11px;color:#a0aec0;display:flex;flex-wrap:wrap;gap:6px;align-items:baseline}
+.bbs-name{font-weight:bold;font-size:12px;color:#e2e8f0}
+.bbs-role{background:#4a5568;border-radius:3px;padding:0 4px}
+.bbs-body{font-size:13px;white-space:pre-wrap;word-break:break-word;margin-top:2px}
+.sub-btn{padding:10px;background:#4a5568;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;width:100%}
+.sub-btn:hover{background:#718096}
+.counter{font-size:11px;color:#718096;text-align:right}
+.check{display:flex;align-items:center;gap:6px;font-size:13px;color:#a0aec0}
+.check input{width:auto}
 </style>
 </head>
 <body>
 <div class="tabs">
   <button class="tab active" onclick="switchTab('cw')">Chatwork</button>
   <button class="tab" onclick="switchTab('dc')">Discord</button>
+  <button class="tab" onclick="switchTab('bbs')">掲示板</button>
 </div>
 <div id="msg" class="status"></div>
 
@@ -76,11 +93,41 @@ textarea{height:100px;resize:vertical}
   <button class="send-btn" onclick="sendDc()">Discordに送信</button>
 </div>
 
+<!-- 掲示板 -->
+<div id="sec-bbs" class="section" style="display:none">
+  <div class="row">
+    <div>
+      <label>掲示板</label>
+      <select id="bbs-channel" onchange="loadBbs()">
+        <option value="/api">雑談</option>
+        <option value="/api/battle">バトルスタジアム</option>
+      </select>
+    </div>
+    <div style="flex:0 0 90px;align-self:flex-end"><button class="sub-btn" onclick="loadBbs()">更新</button></div>
+  </div>
+  <label>トピック</label>
+  <div id="bbs-topic" class="bbs-topic">（未取得）</div>
+  <div id="bbs-restriction"></div>
+  <div class="msg-area" id="bbs-posts" style="height:340px"><span style="color:#718096;font-size:12px">タブを開くと最新30件を取得するよ</span></div>
+  <div class="row">
+    <div><label>名前（50文字まで）</label><input id="bbs-name" type="text" maxlength="50" placeholder="名前"></div>
+    <div><label>パスワード <span class="badge">IDの生成に使われるよ</span></label><input id="bbs-pass" type="password" placeholder="パスワード" autocomplete="off"></div>
+  </div>
+  <label>内容 <span class="badge">コマンドも送信可</span></label>
+  <textarea id="bbs-content" maxlength="1000" placeholder="投稿内容（1000文字まで）" oninput="updateBbsCounter()"></textarea>
+  <div class="counter" id="bbs-counter">0/1000</div>
+  <label class="check"><input id="bbs-remember" type="checkbox" onchange="onBbsRememberChange()"> この端末に名前とパスワードを記憶する</label>
+  <button class="send-btn" id="bbs-send" onclick="sendBbs()">掲示板に送信</button>
+</div>
+
 <script>
 function switchTab(t){
-  document.querySelectorAll('.tab').forEach((b,i)=>b.classList.toggle('active',['cw','dc'][i]===t));
-  ['cw','dc'].forEach(id=>document.getElementById('sec-'+id).style.display='none');
+  const tabs=['cw','dc','bbs'];
+  document.querySelectorAll('.tab').forEach((b,i)=>b.classList.toggle('active',tabs[i]===t));
+  tabs.forEach(id=>document.getElementById('sec-'+id).style.display='none');
   document.getElementById('sec-'+t).style.display='flex';
+  // 掲示板は初めて開いたときに取得（休止中のサーバーを起こしすぎないため）
+  if(t==='bbs'&&!bbsLoaded){ bbsLoaded=true; loadBbs(); }
 }
 function showMsg(m,ok){const el=document.getElementById('msg');el.textContent=m;el.className='status '+(ok?'ok':'ng');setTimeout(()=>el.className='status',4000);}
 
@@ -239,9 +286,104 @@ async function sendDc(){
 }
 function escHtml(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 
+
+// ── 掲示板（認証不要のAPIだけを使う。CORS許可済みなのでブラウザから直接呼ぶ） ──
+const BBS_BASE='https://yuyuyu-made-bbs-server.onrender.com';
+const BBS_ROLES=['','スピーカー','マネージャー','サミット','運営'];
+let bbsLoaded=false;
+function bbsPath(){return document.getElementById('bbs-channel').value;}
+async function bbsFetch(path,opts){
+  // 休止中のサーバーは起動に時間がかかるので、60秒まで待つ
+  const ctrl=new AbortController(); const timer=setTimeout(()=>ctrl.abort(),60000);
+  try{return await fetch(BBS_BASE+path,Object.assign({},opts||{},{signal:ctrl.signal}));}
+  finally{clearTimeout(timer);}
+}
+function bbsErrText(e){return e&&e.name==='AbortError'?'タイムアウト（サーバーが起動中かも。少し待ってから更新してね）':(e&&e.message)||String(e);}
+function bbsTime(ms){return new Date(ms).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});}
+async function loadBbs(){
+  const area=document.getElementById('bbs-posts');
+  area.innerHTML='<span style="color:#a0aec0;font-size:12px">読み込み中...（サーバーが休止中だと1分ほどかかることがあるよ）</span>';
+  try{
+    const r=await bbsFetch(bbsPath()+'?limit=30');
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    renderBbs(await r.json());
+  }catch(e){
+    area.innerHTML='';
+    const s=document.createElement('span');s.style.cssText='color:#fc8181;font-size:12px';s.textContent='取得失敗: '+bbsErrText(e);area.appendChild(s);
+  }
+}
+function renderBbs(data){
+  document.getElementById('bbs-topic').textContent=data.topic||'（トピックなし）';
+  // 規制状態
+  const rs=data.restriction||{}; const badges=[];
+  if(rs.prevent) badges.push('青ID投稿禁止中');
+  if(rs.restrict) badges.push('青ID規制中');
+  if(rs.stopActive) badges.push('stop作用中'+(rs.stopUntil?'（〜'+bbsTime(rs.stopUntil)+'）':''));
+  if(rs.prohibitActive) badges.push('prohibit作用中'+(rs.prohibitUntil?'（〜'+bbsTime(rs.prohibitUntil)+'）':''));
+  const rbox=document.getElementById('bbs-restriction'); rbox.innerHTML='';
+  (badges.length?badges:['規制なし']).forEach(b=>{const s=document.createElement('span');s.className='bbs-badge '+(badges.length?'ng':'ok');s.textContent=b;rbox.appendChild(s);});
+  // 投稿は新しい順で届くので、古い順に並べ直して表示（本文はtextContentで入れるのでHTMLとして解釈されない）
+  const area=document.getElementById('bbs-posts'); area.innerHTML='';
+  const posts=[...(data.posts||[])].reverse();
+  if(!posts.length){const s=document.createElement('span');s.style.cssText='color:#718096;font-size:12px';s.textContent='投稿なし';area.appendChild(s);return;}
+  posts.forEach(p=>{
+    const div=document.createElement('div');div.className='bbs-post'+(p.deleted?' deleted':'');
+    const head=document.createElement('div');head.className='bbs-head';
+    const no=document.createElement('span');no.textContent='#'+p.no;
+    const name=document.createElement('span');name.className='bbs-name';name.textContent=p.name;
+    if(typeof p.colorCode==='string'&&/^#[0-9a-fA-F]{3,8}$/.test(p.colorCode)) name.style.color=p.colorCode;
+    const id=document.createElement('span');id.textContent=(p.id||'')+(p.addSuffix||'');
+    head.appendChild(no);head.appendChild(name);head.appendChild(id);
+    if(p.role>=1&&BBS_ROLES[p.role]){const r=document.createElement('span');r.className='bbs-role';r.textContent=BBS_ROLES[p.role];head.appendChild(r);}
+    const t=document.createElement('span');t.textContent=p.time||'';head.appendChild(t);
+    const body=document.createElement('div');body.className='bbs-body';body.textContent=p.deleted?'（削除済み）':(p.content||'');
+    div.appendChild(head);div.appendChild(body);area.appendChild(div);
+  });
+  area.scrollTop=area.scrollHeight;
+}
+function updateBbsCounter(){document.getElementById('bbs-counter').textContent=document.getElementById('bbs-content').value.length+'/1000';}
+function bbsRestore(){
+  try{
+    const n=localStorage.getItem('bbs_name'),p=localStorage.getItem('bbs_pass');
+    if(n!==null){document.getElementById('bbs-name').value=n;document.getElementById('bbs-pass').value=p||'';document.getElementById('bbs-remember').checked=true;}
+  }catch(e){}
+}
+function onBbsRememberChange(){
+  if(document.getElementById('bbs-remember').checked) return;
+  try{localStorage.removeItem('bbs_name');localStorage.removeItem('bbs_pass');}catch(e){}
+}
+async function sendBbs(){
+  const name=document.getElementById('bbs-name').value.trim();
+  const pass=document.getElementById('bbs-pass').value;
+  const content=document.getElementById('bbs-content').value;
+  if(!name||!pass||!content.trim()){showMsg('名前・パスワード・内容を入力してね',false);return;}
+  const btn=document.getElementById('bbs-send');btn.disabled=true;btn.textContent='送信中...';
+  try{
+    const r=await bbsFetch(bbsPath(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,pass,content})});
+    let d={};try{d=await r.json();}catch(e){}
+    if(!r.ok){
+      showMsg('エラー('+r.status+'): '+(d.error||d.message||'送信に失敗したよ'),false);
+    }else{
+      const isCmd=typeof d.message==='string'&&d.message.startsWith('/');
+      showMsg(isCmd?'コマンドを実行したよ（'+d.message+'）':'投稿したよ！'+(d.post&&d.post.id?'（ID: '+d.post.id+'）':''),true);
+      document.getElementById('bbs-content').value='';updateBbsCounter();
+      try{
+        if(document.getElementById('bbs-remember').checked){localStorage.setItem('bbs_name',name);localStorage.setItem('bbs_pass',pass);}
+      }catch(e){}
+      await loadBbs();
+    }
+  }catch(e){
+    // 通信エラーやタイムアウトでは、投稿が届いたかどうか分からないので、再送はせず一覧を更新して確認してもらう
+    showMsg('通信エラー: '+bbsErrText(e)+'（投稿されたかもしれないので、一覧を確認してね）',false);
+    await loadBbs();
+  }
+  btn.disabled=false;btn.textContent='掲示板に送信';
+}
+
 // 初期化
 loadCwRooms();
 loadGuilds();
+bbsRestore();
 </script>
 </body>
 </html>
