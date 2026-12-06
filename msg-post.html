@@ -121,6 +121,14 @@ textarea{height:100px;resize:vertical}
 </div>
 
 <script>
+// ログインの有効期限が切れて（APIが401を返して）いたら、ログイン画面へ移動する
+function goLoginMsgPost(){ location.href='/login?next='+encodeURIComponent('/msg-post'); }
+const _origFetch=window.fetch.bind(window);
+window.fetch=async function(u,o){
+  const r=await _origFetch(u,o);
+  if(r&&r.status===401&&typeof u==='string'&&u.charAt(0)==='/') goLoginMsgPost();
+  return r;
+};
 function switchTab(t){
   const tabs=['cw','dc','bbs'];
   document.querySelectorAll('.tab').forEach((b,i)=>b.classList.toggle('active',tabs[i]===t));

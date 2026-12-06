@@ -1636,6 +1636,306 @@ async function getSongTypingInfo(songId) {
 app.use(express.json());
 app.use(express.urlencoded({extended:true}));
 
+// ============================================================
+// ダッシュボード: Discordログイン（OAuth2）と権限確認、ダッシュボードAPI
+// ============================================================
+const crypto = require('crypto');
+const SESSION_DAYS = 7;
+function dashBaseUrl(){ return (process.env.BOT_BASE_URL||'').replace(/\/+$/,''); }
+function oauthConfigured(){ return !!process.env.DISCORD_CLIENT_SECRET; }
+function dashSecret(){
+  return process.env.SESSION_SECRET || crypto.createHash('sha256').update('dashboard:'+(process.env.DISCORD_CLIENT_SECRET||'')).digest('hex');
+}
+function dashClientId(){ return process.env.DISCORD_CLIENT_ID || discordClient?.user?.id || ''; }
+function dashRedirectUri(){ return process.env.DISCORD_REDIRECT_URI || dashBaseUrl()+'/auth/discord/callback'; }
+
+// 署名付きCookie（サーバーを再起動してもログインが切れない）
+function signPayload(obj){
+  const body = Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const sig = crypto.createHmac('sha256',dashSecret()).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+function verifyPayload(token){
+  if(typeof token!=='string') return null;
+  const i = token.lastIndexOf('.'); if(i<1) return null;
+  const body = token.slice(0,i), sig = token.slice(i+1);
+  const expect = crypto.createHmac('sha256',dashSecret()).update(body).digest('base64url');
+  const a = Buffer.from(sig), b = Buffer.from(expect);
+  if(a.length!==b.length || !crypto.timingSafeEqual(a,b)) return null;
+  try{
+    const o = JSON.parse(Buffer.from(body,'base64url').toString('utf8'));
+    return (o && o.exp && o.exp>Date.now()) ? o : null;
+  }catch{ return null; }
+}
+function parseCookies(req){
+  const out = {};
+  for(const part of String(req.headers.cookie||'').split(';')){
+    const i = part.indexOf('='); if(i<0) continue;
+    try{ out[part.slice(0,i).trim()] = decodeURIComponent(part.slice(i+1).trim()); }catch{}
+  }
+  return out;
+}
+function setCookie(res,name,value,maxAgeSec){
+  const parts = [`${name}=${encodeURIComponent(value)}`,'Path=/','HttpOnly','SameSite=Lax',`Max-Age=${maxAgeSec}`];
+  if(dashBaseUrl().startsWith('https://')) parts.push('Secure');
+  const prev = res.getHeader('Set-Cookie');
+  res.setHeader('Set-Cookie',[...(prev?(Array.isArray(prev)?prev:[prev]):[]), parts.join('; ')]);
+}
+function getSession(req){ return verifyPayload(parseCookies(req).session); }
+// ログイン後の戻り先は自サイト内のパスだけ許可（オープンリダイレクト対策）
+function safeNext(n){ return (typeof n==='string' && /^\/(?!\/)[^\s\\]*$/.test(n)) ? n : '/dashboard'; }
+function sameOriginRequest(req){
+  if(req.method==='GET'||req.method==='HEAD'||req.method==='OPTIONS') return true;
+  const origin = req.headers.origin;
+  if(!origin) return true;
+  try{ return new URL(origin).host === req.headers.host; }catch{ return false; }
+}
+
+// botの持ち主（環境変数 OWNER_DISCORD_IDS / YUYUYU_DISCORD_ID と、Discordアプリの所有者・チームメンバー）
+let ownerCache = {ids:null, at:0};
+async function getOwnerIds(){
+  if(ownerCache.ids && Date.now()-ownerCache.at < 10*60*1000) return ownerCache.ids;
+  const ids = new Set();
+  for(const v of [process.env.OWNER_DISCORD_IDS, process.env.YUYUYU_DISCORD_ID]) for(const x of String(v||'').split(',')){ if(x.trim()) ids.add(x.trim()); }
+  try{
+    const a = discordClient?.application;
+    if(a){
+      if(!a.owner) await a.fetch();
+      const o = a.owner;
+      if(o?.members) for(const id of o.members.keys()) ids.add(id);
+      else if(o?.id) ids.add(o.id);
+    }
+  }catch(e){ console.error('[Dashboard] 持ち主の取得エラー:', e.message); }
+  ownerCache = {ids, at:Date.now()};
+  return ids;
+}
+async function isOwnerUser(uid){ return (await getOwnerIds()).has(uid); }
+// そのサーバーの管理者か（サーバー管理 または 管理者 権限）。権限は毎回その場で確認する
+async function canManageGuild(uid, guild){
+  if(await isOwnerUser(uid)) return true;
+  const m = await guild.members.fetch(uid).catch(()=>null);
+  return !!m && (m.permissions.has(PermissionFlagsBits.Administrator) || m.permissions.has(PermissionFlagsBits.ManageGuild));
+}
+async function userAdminGuilds(uid){
+  if(!discordClient) return [];
+  const list = [];
+  for(const g of discordClient.guilds.cache.values()){ if(await canManageGuild(uid,g)) list.push(g); }
+  return list;
+}
+
+function needLoginPage(req,res,next){
+  if(!oauthConfigured()) return res.status(503).send('ログインが設定されていないよ（環境変数 DISCORD_CLIENT_SECRET を設定してね）');
+  const s = getSession(req);
+  if(!s) return res.redirect('/login?next='+encodeURIComponent(req.originalUrl));
+  req.user = s; next();
+}
+function needLoginApi(req,res,next){
+  const s = getSession(req);
+  if(!s) return res.status(401).json({status:'error',message:'ログインが必要です'});
+  if(!sameOriginRequest(req)) return res.status(403).json({status:'error',message:'不正なリクエストです'});
+  req.user = s; next();
+}
+
+// ---- ログイン ----
+app.get('/login',(req,res)=>{
+  if(!oauthConfigured()) return res.status(503).send('ログインが設定されていないよ（環境変数 DISCORD_CLIENT_SECRET を設定してね）');
+  const next = safeNext(req.query.next);
+  // Cookieはドメインごとなので、ログインは必ずBOT_BASE_URLのドメインで始める
+  const base = dashBaseUrl();
+  if(base){ try{ if(new URL(base).host !== req.headers.host) return res.redirect(base+'/login?next='+encodeURIComponent(next)); }catch{} }
+  const state = crypto.randomBytes(16).toString('hex');
+  setCookie(res,'oauth_state',signPayload({state,next,exp:Date.now()+10*60*1000}),600);
+  res.redirect('https://discord.com/oauth2/authorize?'+new URLSearchParams({
+    client_id:dashClientId(), redirect_uri:dashRedirectUri(), response_type:'code', scope:'identify', state,
+  }).toString());
+});
+app.get('/auth/discord/callback', async(req,res)=>{
+  const saved = verifyPayload(parseCookies(req).oauth_state);
+  const code = typeof req.query.code==='string' ? req.query.code : '';
+  const state = typeof req.query.state==='string' ? req.query.state : '';
+  if(!saved || !code || !state || saved.state!==state) return res.status(400).send('ログインに失敗したよ（もう一度やり直してね）');
+  setCookie(res,'oauth_state','',0);
+  try{
+    const tok = await axios.post('https://discord.com/api/oauth2/token', new URLSearchParams({
+      client_id:dashClientId(), client_secret:process.env.DISCORD_CLIENT_SECRET, grant_type:'authorization_code', code, redirect_uri:dashRedirectUri(),
+    }).toString(), {headers:{'Content-Type':'application/x-www-form-urlencoded'},timeout:10000});
+    const me = await axios.get('https://discord.com/api/users/@me',{headers:{Authorization:`Bearer ${tok.data.access_token}`},timeout:10000});
+    const u = me.data;
+    // アクセストークンは保存しない（誰か、だけを記録する）
+    setCookie(res,'session',signPayload({uid:u.id,name:u.global_name||u.username,avatar:u.avatar||null,exp:Date.now()+SESSION_DAYS*86400000}),SESSION_DAYS*86400);
+    console.log(`[Dashboard] ログイン: ${u.username} (${u.id})`);
+    res.redirect(saved.next||'/dashboard');
+  }catch(e){
+    console.error('[Dashboard] ログインエラー:', e.response?.data||e.message);
+    res.status(500).send('ログインに失敗したよ…（リダイレクトURLとClient Secretの設定を確認してね）');
+  }
+});
+app.get('/logout',(req,res)=>{ setCookie(res,'session','',0); res.redirect('/'); });
+
+// ---- msg-post とそのAPIはbotの持ち主だけ（ログインが設定されている場合のみ。未設定の間は従来どおり）----
+app.use(['/msg-post','/api/discord','/api/cw'], async(req,res,next)=>{
+  if(!oauthConfigured()) return next();
+  const s = getSession(req);
+  if(!s){
+    if(req.baseUrl==='/msg-post' && req.method==='GET') return res.redirect('/login?next='+encodeURIComponent('/msg-post'));
+    return res.status(401).json({status:'error',message:'ログインが必要です'});
+  }
+  if(!(await isOwnerUser(s.uid))) return res.status(403).json({status:'error',message:'このページはbotの管理者だけが使えます'});
+  if(!sameOriginRequest(req)) return res.status(403).json({status:'error',message:'不正なリクエストです'});
+  req.user = s; next();
+});
+
+// ---- ダッシュボード ----
+app.get('/dashboard', needLoginPage, (req,res)=>{
+  const fs = require('fs'), path = require('path');
+  fs.readFile(path.join(__dirname,'dashboard.html'),'utf-8',(err,data)=>{
+    if(err){ res.status(500).send('dashboard.html が見つからないよ。server.js と同じ場所にアップロードしてね'); return; }
+    res.setHeader('Content-Type','text/html; charset=utf-8');
+    res.end(data);
+  });
+});
+app.use('/api/dash', needLoginApi);
+
+async function guildGuard(req,res,next){
+  if(!discordClient) return res.status(503).json({status:'error',message:'Discord botが起動していません'});
+  const gid = req.params.gid;
+  const guild = /^\d{17,20}$/.test(gid) ? discordClient.guilds.cache.get(gid) : null;
+  if(!guild) return res.status(404).json({status:'error',message:'サーバーが見つかりません'});
+  if(!(await canManageGuild(req.user.uid,guild))) return res.status(403).json({status:'error',message:'このサーバーの管理者ではありません'});
+  req.guild = guild; next();
+}
+function dashLog(req,msg){ console.log(`[Dashboard] ${req.user.name} (${req.user.uid}) ${req.guild?.name||''}: ${msg}`); }
+const isTextChannel = c => !!c && (c.type===0||c.type===5);
+const DASH_CHANNEL_TYPES = [
+  {type:'eew',label:'地震情報'},{type:'nhk',label:'NHK速報・気象庁情報'},{type:'join_notice',label:'入室通知'},
+  {type:'leveling',label:'レベルアップ通知'},{type:'chatwork',label:'Chatwork連携'},{type:'bbs',label:'掲示板連携'},
+  {type:'admin',label:'管理者用'},{type:'log',label:'ログ'},{type:'report',label:'報告されたメッセージの送信先'},
+];
+function memberName(guild,id){ const m = guild.members.cache.get(id); return m ? m.displayName : id; }
+
+app.get('/api/dash/me', async(req,res)=>{
+  if(!discordClient) return res.status(503).json({status:'error',message:'Discord botが起動していません'});
+  const guilds = await userAdminGuilds(req.user.uid);
+  res.json({
+    user:{id:req.user.uid,name:req.user.name,avatar:req.user.avatar?`https://cdn.discordapp.com/avatars/${req.user.uid}/${req.user.avatar}.png?size=64`:null},
+    isOwner: await isOwnerUser(req.user.uid),
+    guilds: guilds.map(g=>({id:g.id,name:g.name,icon:g.iconURL?g.iconURL({size:64}):null,memberCount:g.memberCount})),
+  });
+});
+
+app.get('/api/dash/guild/:gid/overview', guildGuard, async(req,res)=>{
+  try{
+    const g = req.guild;
+    await g.members.fetch().catch(()=>{}); await g.channels.fetch().catch(()=>{});
+    const bots = g.members.cache.filter(m=>m.user.bot).size;
+    const ch = g.channels.cache;
+    const msgs = await dbQuery('SELECT count FROM discord_message_counts WHERE guild_id=$1',[g.id]);
+    const top = await dbQuery('SELECT user_id,xp,level FROM discord_levels WHERE guild_id=$1 ORDER BY xp DESC LIMIT 10',[g.id]);
+    res.json({
+      name:g.name, icon:g.iconURL?g.iconURL({size:64}):null, memberCount:g.memberCount, humans:g.members.cache.size-bots, bots,
+      textChannels:ch.filter(isTextChannel).size, voiceChannels:ch.filter(c=>c.type===2||c.type===13).size,
+      roles:g.roles.cache.size, totalMessages:msgs.rows.length?Number(msgs.rows[0].count):0,
+      levels:top.rows.map(r=>({userId:r.user_id,name:memberName(g,r.user_id),level:r.level,xp:Number(r.xp)})),
+    });
+  }catch(e){ console.error('[Dashboard] overview:',e.message); res.status(500).json({status:'error',message:'取得に失敗しました'}); }
+});
+
+// ---- NGワード ----
+app.get('/api/dash/guild/:gid/ng', guildGuard, async(req,res)=>{
+  try{
+    const g = req.guild;
+    const words = await dbQuery('SELECT id,pattern,is_regex FROM discord_ng_words WHERE guild_id=$1 ORDER BY id',[g.id]);
+    const excl = await dbQuery('SELECT channel_id FROM discord_ng_exclude_channels WHERE guild_id=$1',[g.id]);
+    const exempt = await dbQuery('SELECT user_id FROM discord_punish_exempt WHERE guild_id=$1',[g.id]);
+    const warns = await dbQuery('SELECT user_id,count FROM discord_warnings WHERE guild_id=$1 AND count>0 ORDER BY count DESC LIMIT 50',[g.id]);
+    await g.members.fetch().catch(()=>{});
+    res.json({
+      words:words.rows.map(r=>({id:r.id,pattern:r.pattern,isRegex:!!r.is_regex})),
+      excludeChannels:excl.rows.map(r=>({id:r.channel_id,name:g.channels.cache.get(r.channel_id)?.name||r.channel_id})),
+      exemptUsers:exempt.rows.map(r=>({id:r.user_id,name:memberName(g,r.user_id)})),
+      warnings:warns.rows.map(r=>({userId:r.user_id,name:memberName(g,r.user_id),count:r.count})),
+      textChannels:[...g.channels.cache.values()].filter(isTextChannel).sort((a,b)=>a.position-b.position).map(c=>({id:c.id,name:c.name})),
+    });
+  }catch(e){ console.error('[Dashboard] ng:',e.message); res.status(500).json({status:'error',message:'取得に失敗しました'}); }
+});
+app.post('/api/dash/guild/:gid/ng/words', guildGuard, async(req,res)=>{
+  const raw = String(req.body?.patterns||'').trim();
+  const isRegex = req.body?.isRegex===true;
+  if(!raw) return res.status(400).json({status:'error',message:'NGワードを入力してね'});
+  if(raw.length>500) return res.status(400).json({status:'error',message:'長すぎます（500文字まで）'});
+  const patterns = isRegex ? [raw] : raw.split(/[\s,，、]+/).map(p=>p.trim()).filter(Boolean);
+  if(isRegex){ try{ new RegExp(raw); }catch{ return res.status(400).json({status:'error',message:'正規表現の書式が正しくないよ'}); } }
+  if(patterns.some(p=>p.length>200)) return res.status(400).json({status:'error',message:'1つあたり200文字までです'});
+  const added=[], skipped=[];
+  for(const p of patterns){
+    const r = await dbQuery('INSERT INTO discord_ng_words (guild_id,pattern,is_regex) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING pattern',[req.guild.id,p,isRegex]);
+    (r.rowCount>0?added:skipped).push(p);
+  }
+  dashLog(req,`NGワード追加 ${added.join(',')}`);
+  res.json({status:'success',added,skipped});
+});
+app.delete('/api/dash/guild/:gid/ng/words/:id', guildGuard, async(req,res)=>{
+  const id = parseInt(req.params.id,10);
+  if(!Number.isInteger(id)) return res.status(400).json({status:'error',message:'IDが正しくありません'});
+  const r = await dbQuery('DELETE FROM discord_ng_words WHERE id=$1 AND guild_id=$2 RETURNING pattern',[id,req.guild.id]);
+  if(!r.rowCount) return res.status(404).json({status:'error',message:'NGワードが見つかりません'});
+  dashLog(req,`NGワード削除 ${r.rows[0].pattern}`);
+  res.json({status:'success'});
+});
+app.post('/api/dash/guild/:gid/ng/exclude', guildGuard, async(req,res)=>{
+  const chId = String(req.body?.channelId||'');
+  if(!isTextChannel(req.guild.channels.cache.get(chId))) return res.status(400).json({status:'error',message:'このサーバーのテキストチャンネルを選んでね'});
+  const ex = await dbQuery('SELECT 1 FROM discord_ng_exclude_channels WHERE guild_id=$1 AND channel_id=$2',[req.guild.id,chId]);
+  if(ex.rowCount>0) await dbQuery('DELETE FROM discord_ng_exclude_channels WHERE guild_id=$1 AND channel_id=$2',[req.guild.id,chId]);
+  else await dbQuery('INSERT INTO discord_ng_exclude_channels (guild_id,channel_id) VALUES ($1,$2) ON CONFLICT DO NOTHING',[req.guild.id,chId]);
+  dashLog(req,`NG除外チャンネル ${ex.rowCount>0?'解除':'設定'} ${chId}`);
+  res.json({status:'success',excluded:ex.rowCount===0});
+});
+app.post('/api/dash/guild/:gid/ng/exempt', guildGuard, async(req,res)=>{
+  const uid = String(req.body?.userId||'').trim();
+  if(!/^\d{17,20}$/.test(uid)) return res.status(400).json({status:'error',message:'ユーザーIDが正しくありません'});
+  const ex = await dbQuery('SELECT 1 FROM discord_punish_exempt WHERE guild_id=$1 AND user_id=$2',[req.guild.id,uid]);
+  if(ex.rowCount>0) await dbQuery('DELETE FROM discord_punish_exempt WHERE guild_id=$1 AND user_id=$2',[req.guild.id,uid]);
+  else await dbQuery('INSERT INTO discord_punish_exempt (guild_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING',[req.guild.id,uid]);
+  dashLog(req,`処罰除外 ${ex.rowCount>0?'解除':'設定'} ${uid}`);
+  res.json({status:'success',exempt:ex.rowCount===0});
+});
+app.post('/api/dash/guild/:gid/ng/warnings/reset', guildGuard, async(req,res)=>{
+  const uid = String(req.body?.userId||'').trim();
+  if(!/^\d{17,20}$/.test(uid)) return res.status(400).json({status:'error',message:'ユーザーIDが正しくありません'});
+  await dbQuery('UPDATE discord_warnings SET count=0,updated_at=NOW() WHERE guild_id=$1 AND user_id=$2',[req.guild.id,uid]);
+  dashLog(req,`警告リセット ${uid}`);
+  res.json({status:'success'});
+});
+
+// ---- チャンネル設定 ----
+app.get('/api/dash/guild/:gid/channels', guildGuard, async(req,res)=>{
+  try{
+    const g = req.guild;
+    const rows = await dbQuery('SELECT channel_type,channel_id FROM guild_channels WHERE guild_id=$1',[g.id]);
+    const cur = Object.fromEntries(rows.rows.map(r=>[r.channel_type,r.channel_id]));
+    res.json({
+      settings:DASH_CHANNEL_TYPES.map(t=>({type:t.type,label:t.label,channelId:cur[t.type]||null})),
+      textChannels:[...g.channels.cache.values()].filter(isTextChannel).sort((a,b)=>a.position-b.position).map(c=>({id:c.id,name:c.name})),
+    });
+  }catch(e){ console.error('[Dashboard] channels:',e.message); res.status(500).json({status:'error',message:'取得に失敗しました'}); }
+});
+app.put('/api/dash/guild/:gid/channels', guildGuard, async(req,res)=>{
+  const type = String(req.body?.type||'');
+  if(!DASH_CHANNEL_TYPES.some(t=>t.type===type)) return res.status(400).json({status:'error',message:'設定の種類が正しくありません'});
+  const chId = req.body?.channelId;
+  if(chId===null||chId===''){
+    await dbQuery('DELETE FROM guild_channels WHERE guild_id=$1 AND channel_type=$2',[req.guild.id,type]);
+    dashLog(req,`チャンネル設定 解除 ${type}`);
+    return res.json({status:'success'});
+  }
+  if(!isTextChannel(req.guild.channels.cache.get(String(chId)))) return res.status(400).json({status:'error',message:'このサーバーのテキストチャンネルを選んでね'});
+  await setGuildChannel(req.guild.id,type,String(chId));
+  dashLog(req,`チャンネル設定 ${type} -> ${chId}`);
+  res.json({status:'success'});
+});
+
+
 app.post('/webhook', async (req,res) => {
   try {
     const ev=req.body.webhook_event||req.body;

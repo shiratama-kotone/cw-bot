@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ダッシュボード</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1a202c;color:#e2e8f0;font-family:'Segoe UI',sans-serif;padding:16px;max-width:960px;margin:0 auto}
+header{display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+header .title{font-size:20px;font-weight:bold}
+header .spacer{flex:1}
+header a{color:#63b3ed;font-size:13px;text-decoration:none}
+header a:hover{text-decoration:underline}
+#user{display:flex;align-items:center;gap:6px;font-size:13px;color:#a0aec0}
+#user img{width:24px;height:24px;border-radius:50%}
+label{font-size:13px;color:#a0aec0}
+select,input[type=text]{padding:8px;background:#2d3748;color:#e2e8f0;border:1px solid #4a5568;border-radius:6px;font-size:14px}
+.bar{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.bar select{min-width:220px}
+.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+.tab{padding:8px 20px;border-radius:6px;cursor:pointer;background:#2d3748;border:none;color:#e2e8f0;font-size:14px}
+.tab.active{background:#4299e1}
+.card{background:#2d3748;border:1px solid #4a5568;border-radius:8px;padding:14px;margin-bottom:14px}
+.card h2{font-size:15px;margin-bottom:6px}
+.card .hint{font-size:12px;color:#a0aec0;margin-bottom:10px;line-height:1.5}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.stat{background:#2d3748;border:1px solid #4a5568;border-radius:8px;padding:12px}
+.stat .n{font-size:22px;font-weight:bold}
+.stat .l{font-size:12px;color:#a0aec0;margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #3a4658}
+th{color:#a0aec0;font-weight:normal}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.row input[type=text]{flex:1;min-width:180px}
+.item{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #3a4658;font-size:13px}
+.item .main{flex:1;word-break:break-all}
+.item code{background:#1a202c;padding:2px 6px;border-radius:4px}
+.badge{background:#4a5568;font-size:11px;padding:2px 6px;border-radius:4px}
+button.act{padding:6px 12px;background:#4299e1;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px}
+button.act:hover{background:#3182ce}
+button.danger{background:#e53e3e}
+button.danger:hover{background:#c53030}
+button.gray{background:#4a5568}
+.check{display:flex;align-items:center;gap:4px;font-size:13px;color:#a0aec0}
+.status{font-size:13px;padding:6px 10px;border-radius:4px;display:none;margin-bottom:10px}
+.status.ok{background:#2f855a;display:block}
+.status.ng{background:#c53030;display:block}
+.empty{color:#718096;font-size:13px;padding:6px 0}
+</style>
+</head>
+<body>
+<header>
+  <div class="title">ダッシュボード</div>
+  <div class="spacer"></div>
+  <a id="owner-link" href="/msg-post" style="display:none">メッセージ送信</a>
+  <div id="user"></div>
+  <a href="/logout">ログアウト</a>
+</header>
+<div id="msg" class="status"></div>
+<div class="bar"><label for="guild-select">サーバー</label><select id="guild-select"></select></div>
+<div class="tabs">
+  <button class="tab active" data-tab="overview">概要</button>
+  <button class="tab" data-tab="ng">NGワード</button>
+  <button class="tab" data-tab="channels">チャンネル設定</button>
+</div>
+<div id="content"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let me=null, guildId=null, currentTab='overview', msgTimer=null;
+
+// 要素を作る（文字は必ずtextContentで入れるので、名前などにHTMLが含まれていても解釈されない）
+function h(tag,props,...kids){
+  const e=document.createElement(tag);
+  for(const [k,v] of Object.entries(props||{})){
+    if(k==='class') e.className=v;
+    else if(k.startsWith('on')) e.addEventListener(k.slice(2),v);
+    else if(v!==null&&v!==undefined&&v!==false) e.setAttribute(k,v===true?'':v);
+  }
+  for(const c of kids.flat()) if(c!==null&&c!==undefined&&c!==false) e.append(c.nodeType?c:document.createTextNode(String(c)));
+  return e;
+}
+function showMsg(m,ok){
+  const el=$('msg'); el.textContent=m; el.className='status '+(ok?'ok':'ng');
+  clearTimeout(msgTimer); msgTimer=setTimeout(()=>{el.className='status';},4000);
+}
+function goLogin(){ location.href='/login?next='+encodeURIComponent('/dashboard'); }
+async function api(path,method,body){
+  const opts={method:method||'GET',headers:{'Content-Type':'application/json'}};
+  if(body!==undefined) opts.body=JSON.stringify(body);
+  const r=await fetch(path,opts);
+  if(r.status===401){ goLogin(); throw new Error('ログインが必要です'); }
+  let d={}; try{ d=await r.json(); }catch(e){}
+  if(!r.ok) throw new Error(d.message||('エラー（HTTP '+r.status+'）'));
+  return d;
+}
+const gp=sub=>'/api/dash/guild/'+guildId+sub;
+// 操作を実行して、成功したら画面を更新する
+async function act(fn,okMsg){
+  try{ const d=await fn(); showMsg(typeof okMsg==='function'?okMsg(d):okMsg,true); await render(); }
+  catch(e){ showMsg(e.message,false); }
+}
+function card(title,hint,...kids){
+  return h('div',{class:'card'},h('h2',{},title),hint?h('div',{class:'hint'},hint):null,...kids);
+}
+function empty(t){ return h('div',{class:'empty'},t); }
+
+// ---- 概要 ----
+async function renderOverview(box){
+  const d=await api(gp('/overview'));
+  const stat=(n,l)=>h('div',{class:'stat'},h('div',{class:'n'},n),h('div',{class:'l'},l));
+  box.append(h('div',{class:'stats'},
+    stat(d.memberCount.toLocaleString(),'メンバー（人 '+d.humans+' / bot '+d.bots+'）'),
+    stat(d.textChannels+' / '+d.voiceChannels,'チャンネル（テキスト / ボイス）'),
+    stat(d.roles,'ロール'),
+    stat(d.totalMessages.toLocaleString(),'総メッセージ数（bot導入後）')));
+  const table=h('table',{},h('tr',{},h('th',{},'#'),h('th',{},'ユーザー'),h('th',{},'レベル'),h('th',{},'XP')));
+  d.levels.forEach((l,i)=>table.append(h('tr',{},h('td',{},i+1),h('td',{},l.name),h('td',{},l.level),h('td',{},l.xp.toLocaleString()))));
+  box.append(card('レベルランキング（上位10人）',null,d.levels.length?table:empty('まだデータがないよ')));
+}
+
+// ---- NGワード ----
+async function renderNg(box){
+  const d=await api(gp('/ng'));
+  // 追加フォーム
+  const input=h('input',{type:'text',placeholder:'NGワード（スペース・カンマ区切りで複数可）'});
+  const regex=h('input',{type:'checkbox'});
+  const add=()=>{
+    const v=input.value.trim(); if(!v){ showMsg('NGワードを入力してね',false); return; }
+    act(()=>api(gp('/ng/words'),'POST',{patterns:v,isRegex:regex.checked}),r=>`${r.added.length}件追加したよ`+(r.skipped.length?`（登録済み ${r.skipped.length}件）`:''));
+  };
+  input.addEventListener('keydown',e=>{ if(e.key==='Enter') add(); });
+  const words=d.words.length?d.words.map(w=>h('div',{class:'item'},
+      h('div',{class:'main'},h('code',{},w.pattern),' ',w.isRegex?h('span',{class:'badge'},'正規表現'):null),
+      h('button',{class:'act danger',onclick:()=>{ if(confirm('「'+w.pattern+'」を削除する？')) act(()=>api(gp('/ng/words/'+w.id),'DELETE'),'削除したよ'); }},'削除')))
+    :[empty('NGワードはまだないよ')];
+  box.append(card('NGワード','英語の大文字小文字、ひらがな・カタカナは区別せずに判定するよ。正規表現にチェックすると、入力全体を1つの正規表現として登録するよ。',
+    h('div',{class:'row'},input,h('label',{class:'check'},regex,'正規表現'),h('button',{class:'act',onclick:add},'追加')),
+    h('div',{style:'margin-top:10px'},...words)));
+
+  // 除外チャンネル
+  const excludedIds=new Set(d.excludeChannels.map(c=>c.id));
+  const sel=h('select',{},...d.textChannels.filter(c=>!excludedIds.has(c.id)).map(c=>h('option',{value:c.id},'#'+c.name)));
+  box.append(card('NGワードチェックの除外チャンネル','ここに入れたチャンネルでは、NGワードの判定をしないよ。',
+    ...(d.excludeChannels.length?d.excludeChannels.map(c=>h('div',{class:'item'},h('div',{class:'main'},'#'+c.name),
+      h('button',{class:'act gray',onclick:()=>act(()=>api(gp('/ng/exclude'),'POST',{channelId:c.id}),'解除したよ')},'解除'))):[empty('除外チャンネルはないよ')]),
+    sel.options.length?h('div',{class:'row'},sel,h('button',{class:'act',onclick:()=>act(()=>api(gp('/ng/exclude'),'POST',{channelId:sel.value}),'追加したよ')},'追加')):null));
+
+  // 処罰除外ユーザー
+  const uid=h('input',{type:'text',placeholder:'DiscordユーザーID（数字）'});
+  const addEx=()=>{
+    const v=uid.value.trim();
+    if(!/^\d{17,20}$/.test(v)){ showMsg('ユーザーIDは17〜20桁の数字で入力してね',false); return; }
+    act(()=>api(gp('/ng/exempt'),'POST',{userId:v}),r=>r.exempt?'除外に追加したよ':'除外を解除したよ');
+  };
+  box.append(card('処罰除外ユーザー','NGワードを送ったときの削除と警告は行うけど、タイムアウトとBANはしないユーザーだよ。',
+    ...(d.exemptUsers.length?d.exemptUsers.map(u=>h('div',{class:'item'},h('div',{class:'main'},u.name,' ',h('span',{class:'badge'},u.id)),
+      h('button',{class:'act gray',onclick:()=>act(()=>api(gp('/ng/exempt'),'POST',{userId:u.id}),'解除したよ')},'解除'))):[empty('除外ユーザーはいないよ')]),
+    h('div',{class:'row'},uid,h('button',{class:'act',onclick:addEx},'追加'))));
+
+  // 警告
+  const wt=h('table',{},h('tr',{},h('th',{},'ユーザー'),h('th',{},'警告回数'),h('th',{},'')));
+  d.warnings.forEach(w=>wt.append(h('tr',{},h('td',{},w.name),h('td',{},w.count),
+    h('td',{},h('button',{class:'act gray',onclick:()=>act(()=>api(gp('/ng/warnings/reset'),'POST',{userId:w.userId}),'リセットしたよ')},'リセット')))));
+  box.append(card('警告回数','1〜5回は警告のみ / 6〜10回はタイムアウト（1日）/ 11〜20回はタイムアウト（上限）/ 21回以上はBANだよ。',
+    d.warnings.length?wt:empty('警告されているユーザーはいないよ')));
+}
+
+// ---- チャンネル設定 ----
+async function renderChannels(box){
+  const d=await api(gp('/channels'));
+  const table=h('table',{},h('tr',{},h('th',{},'用途'),h('th',{},'チャンネル'),h('th',{},'')));
+  d.settings.forEach(s=>{
+    const sel=h('select',{},h('option',{value:''},'未設定'),...d.textChannels.map(c=>h('option',{value:c.id},'#'+c.name)));
+    sel.value=s.channelId||'';
+    if(s.channelId&&sel.value!==s.channelId){ sel.append(h('option',{value:s.channelId},'（見つからないチャンネル）')); sel.value=s.channelId; }
+    table.append(h('tr',{},h('td',{},s.label),h('td',{},sel),
+      h('td',{},h('button',{class:'act',onclick:()=>act(()=>api(gp('/channels'),'PUT',{type:s.type,channelId:sel.value||null}),sel.value?s.label+'を設定したよ':s.label+'の設定を解除したよ')},'保存'))));
+  });
+  box.append(card('チャンネル設定','各機能の通知先チャンネルを設定するよ。コマンド（/eew など）で設定した内容もここに表示されるよ。',table));
+}
+
+// ---- 全体 ----
+async function render(){
+  const box=$('content'); box.textContent='読み込み中...';
+  if(!guildId) return;
+  const next=h('div',{});
+  try{
+    if(currentTab==='overview') await renderOverview(next);
+    else if(currentTab==='ng') await renderNg(next);
+    else await renderChannels(next);
+    box.replaceChildren(...next.childNodes);
+  }catch(e){
+    box.replaceChildren(h('div',{class:'card'},'読み込みに失敗したよ: '+e.message));
+  }
+}
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{
+  currentTab=b.dataset.tab;
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));
+  render();
+}));
+$('guild-select').addEventListener('change',()=>{
+  guildId=$('guild-select').value;
+  try{ sessionStorage.setItem('dash_guild',guildId); }catch(e){}
+  render();
+});
+async function init(){
+  try{
+    me=await api('/api/dash/me');
+  }catch(e){ $('content').textContent='読み込みに失敗したよ: '+e.message; return; }
+  const u=$('user');
+  if(me.user.avatar) u.append(h('img',{src:me.user.avatar,alt:''}));
+  u.append(me.user.name);
+  if(me.isOwner) $('owner-link').style.display='';
+  if(!me.guilds.length){
+    $('guild-select').disabled=true;
+    $('content').replaceChildren(h('div',{class:'card'},'管理できるサーバーがないよ。botが入っていて、あなたが「サーバー管理」または「管理者」の権限を持っているサーバーだけが表示されるよ。'));
+    return;
+  }
+  me.guilds.forEach(g=>$('guild-select').append(h('option',{value:g.id},g.name)));
+  let saved=null; try{ saved=sessionStorage.getItem('dash_guild'); }catch(e){}
+  guildId=me.guilds.some(g=>g.id===saved)?saved:me.guilds[0].id;
+  $('guild-select').value=guildId;
+  render();
+}
+init();
+</script>
+</body>
+</html>
