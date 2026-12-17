@@ -40,7 +40,7 @@ const DISCORD_BRIDGE_CW_ROOM_ID       = '415060980';
 const DISCORD_BRIDGE_CHANNEL_ID       = '1371130293888745554';
 const DISCORD_DATE_CHANGE_CHANNEL_ID  = '1501947796742344704';
 const CW_ROOM_ID_FOR_DISCORD          = '415060980'; // Discordコマンドが対象とするCWルーム
-const ALLOWED_GUILD_ID                = '1357745161907470336'; // Botの全機能を許可する唯一のサーバーID
+const HOME_GUILD_ID                   = '1357745161907470336'; // 既存の固定チャンネル設定をDBへ移すときだけ使う（機能の制限には使わない）
 
 const DISCORD_BBS_CHANNEL_ID          = '1512403977029816420';
 const DISCORD_WELCOME_CHANNEL_ID      = '1512793318805995670';
@@ -70,6 +70,9 @@ function baseXpForLevel(lv){if(lv>=1000)return 5;if(lv>=500)return 3;if(lv>=100)
 
 async function addDiscordXp(member, guildId){
   if(!member||member.user.bot) return;
+  // レベリングは /leveling でチャンネルを設定したサーバーだけで動く
+  const lvChId = await getGuildChannel(guildId,'leveling');
+  if(!lvChId) return;
   const userId = member.user.id;
   const cur = await dbQuery('SELECT xp,level FROM discord_levels WHERE guild_id=$1 AND user_id=$2',[guildId,userId]);
   const curLevel = cur.rows[0]?.level||0;
@@ -83,12 +86,11 @@ async function addDiscordXp(member, guildId){
   if(newLevel > level){
     await dbQuery('UPDATE discord_levels SET level=$1 WHERE guild_id=$2 AND user_id=$3',[newLevel,guildId,userId]);
     const lr = getRoleForLevel(newLevel);
-    if(lr && !member.roles.cache.has(lr.roleId)){
+    if(lr && member.guild?.roles.cache.has(lr.roleId) && !member.roles.cache.has(lr.roleId)){
       await member.roles.add(lr.roleId).catch(()=>{});
       const old = LEVEL_ROLES.filter(x=>x.roleId!==lr.roleId && member.roles.cache.has(x.roleId)).map(x=>x.roleId);
       if(old.length) await member.roles.remove(old).catch(()=>{});
     }
-    const lvChId = await getGuildChannel(guildId,'leveling') || DISCORD_LEVEL_UP_CHANNEL_ID;
     const ch = member.guild?.channels.cache.get(lvChId);
     if(ch) await ch.send({embeds:[{
       description:`<@${userId}> レベルアップ！ **Lv${newLevel}** になったよ！`,
@@ -99,6 +101,38 @@ async function addDiscordXp(member, guildId){
 
 // チャンネル設定ヘルパー
 // ============================================================
+// 入室通知: /join-notice でチャンネルを設定したサーバーだけで動く
+async function handleGuildMemberAdd(member){
+  try{
+    const chId = await getGuildChannel(member.guild.id,'join_notice');
+    if(!chId) return;
+    const ch = member.guild.channels.cache.get(chId) || await member.guild.channels.fetch(chId).catch(()=>null);
+    if(!ch) return;
+    await member.guild.members.fetch().catch(()=>{});
+    const cnt = member.guild.members.cache.filter(m=>!m.user.bot).size;
+    let desc = `現在のサーバーメンバーは**${cnt}人**です！`;
+    // ルール・自己紹介チャンネルは、そのサーバーにあるときだけ案内する
+    if(member.guild.channels.cache.has(DISCORD_RULES_CHANNEL_ID) && member.guild.channels.cache.has(DISCORD_INTRO_CHANNEL_ID))
+      desc += `\n<#${DISCORD_RULES_CHANNEL_ID}> の確認と <#${DISCORD_INTRO_CHANNEL_ID}> をお願いします！`;
+    await ch.send({embeds:[{title:`${member.displayName}さんこんにちは！`,description:desc,color:0x7289da,thumbnail:{url:member.user.displayAvatarURL()}}]});
+  }catch(e){ console.error('[Discord]ようこそ:',e.message); }
+}
+
+// 以前は固定のチャンネルIDで動いていた機能を、/join-notice などと同じ「チャンネル設定」(guild_channels)に1回だけ移す。
+// 移したあとは、ダッシュボードやコマンドで解除しても再起動で復活しない。
+async function seedHomeGuildChannels(){
+  try{
+    const done = await dbQuery("SELECT 1 FROM bot_meta WHERE key='seed_home_guild_channels_v1'");
+    if(done.rowCount) return;
+    const seeds = [['chatwork',DISCORD_BRIDGE_CHANNEL_ID],['bbs',DISCORD_BBS_CHANNEL_ID],['leveling',DISCORD_LEVEL_UP_CHANNEL_ID],['join_notice',DISCORD_WELCOME_CHANNEL_ID]];
+    for(const [type,ch] of seeds){
+      await dbQuery('INSERT INTO guild_channels (guild_id,channel_type,channel_id) VALUES ($1,$2,$3) ON CONFLICT (guild_id,channel_type) DO NOTHING',[HOME_GUILD_ID,type,ch]);
+    }
+    await dbQuery("INSERT INTO bot_meta (key,value) VALUES ('seed_home_guild_channels_v1','done') ON CONFLICT (key) DO NOTHING");
+    console.log('[DB] 固定チャンネルの設定を guild_channels に移したよ');
+  }catch(e){ console.error('[DB] 固定チャンネルの移行エラー:', e.message); }
+}
+
 async function getGuildChannel(guildId, type) {
   const r = await dbQuery('SELECT channel_id FROM guild_channels WHERE guild_id=$1 AND channel_type=$2', [guildId, type]);
   return r.rows[0]?.channel_id || null;
@@ -731,6 +765,10 @@ async function initializeDatabase() {
       video_id TEXT NOT NULL UNIQUE,
       notified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
 
+    await dbQuery(`CREATE TABLE IF NOT EXISTS bot_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT)`);
+
     await dbQuery(`CREATE TABLE IF NOT EXISTS contact_roles (
       id SERIAL PRIMARY KEY,
       guild_id TEXT NOT NULL,
@@ -1084,18 +1122,18 @@ async function processWebHook(data) {
 
     if(String(accountId)===BOT_ACCOUNT_ID) {
       // botのメッセージもDiscord転送対象にするが、コマンド処理等はスキップ
-      if(String(roomId)===DISCORD_BRIDGE_CW_ROOM_ID && eventType==='message_created' && DISCORD_WEBHOOK_URL){
+      if(String(roomId)===DISCORD_BRIDGE_CW_ROOM_ID && eventType==='message_created'){
         if(!isCwMsgFromDiscord(messageId)){
           const botName = account?.name || BOT_NORMAL_NAME;
           const txt = cwToDiscordText(messageBody);
           if(txt){
-            const did = await sendToDiscordEmbed({
+            const dids = await sendToDiscordEmbed({
               title: botName,
               description: txt.length>4096?txt.substring(0,4093)+'...':txt,
               color: 0x7289da,
               footer: 'Chatwork'
             });
-            if(did){
+            for(const did of dids){
               discordWebhookMsgIds.add(did);
               await dbQuery('INSERT INTO discord_bridge (cw_message_id,discord_message_id,cw_account_id) VALUES ($1,$2,$3)',
                 [String(messageId),did,String(accountId)]).catch(()=>{});
@@ -1205,20 +1243,20 @@ async function processWebHook(data) {
     if(String(roomId)===DISCORD_BRIDGE_CW_ROOM_ID){
       const editLabel=eventType==='message_updated'?'(編集)':'';
       await CW.send(LOG_DESTINATION_ROOM_ID,`[info][title]${userName}${editLabel}[/title]${messageBody}[/info]`).catch(()=>{});
-      if(eventType==='message_created'&&DISCORD_WEBHOOK_URL){
+      if(eventType==='message_created'){
         // Discord→CWで送ったメッセージはDiscordに折り返さない（ループ防止）
         if(isCwMsgFromDiscord(messageId)) {
           cwMsgIdsFromDiscord.delete(String(messageId));
         } else {
           const txt=cwToDiscordText(messageBody);
           if(txt){
-            const did=await sendToDiscordEmbed({
+            const dids = await sendToDiscordEmbed({
               title: userName,
               description: txt.length>4096?txt.substring(0,4093)+'...':txt,
               color: 0x5cb85c,
               footer: `Chatwork`
             });
-            if(did){
+            for(const did of dids){
               discordWebhookMsgIds.add(did);
               await dbQuery('INSERT INTO discord_bridge (cw_message_id,discord_message_id,cw_account_id) VALUES ($1,$2,$3)',
                 [String(messageId),did,String(accountId)]).catch(()=>{});
@@ -1641,13 +1679,30 @@ app.use(express.urlencoded({extended:true}));
 // ============================================================
 const crypto = require('crypto');
 const SESSION_DAYS = 7;
-function dashBaseUrl(){ return (process.env.BOT_BASE_URL||'').replace(/\/+$/,''); }
-function oauthConfigured(){ return !!process.env.DISCORD_CLIENT_SECRET; }
+// 環境変数の前後の空白・改行・引用符（コピー時に入りがち）を取り除いて読む
+function envTrim(name){ return String(process.env[name]||'').trim().replace(/^["']+|["']+$/g,'').trim(); }
+function dashBaseUrl(){ return envTrim('BOT_BASE_URL').replace(/\/+$/,''); }
+function dashClientSecret(){ return envTrim('DISCORD_CLIENT_SECRET'); }
+function oauthConfigured(){ return !!dashClientSecret(); }
 function dashSecret(){
-  return process.env.SESSION_SECRET || crypto.createHash('sha256').update('dashboard:'+(process.env.DISCORD_CLIENT_SECRET||'')).digest('hex');
+  return envTrim('SESSION_SECRET') || crypto.createHash('sha256').update('dashboard:'+dashClientSecret()).digest('hex');
 }
-function dashClientId(){ return process.env.DISCORD_CLIENT_ID || discordClient?.user?.id || ''; }
-function dashRedirectUri(){ return process.env.DISCORD_REDIRECT_URI || dashBaseUrl()+'/auth/discord/callback'; }
+function dashClientId(){ return envTrim('DISCORD_CLIENT_ID') || discordClient?.user?.id || ''; }
+function dashRedirectUri(){ return envTrim('DISCORD_REDIRECT_URI') || dashBaseUrl()+'/auth/discord/callback'; }
+
+// invalid_client（Client ID と Client Secret の不一致）の原因を、秘密の値を出さずに推測する
+function diagnoseClientAuth(){
+  const secret = dashClientSecret(), hints = [];
+  if(!secret) hints.push('DISCORD_CLIENT_SECRET が空です');
+  if(typeof DISCORD_BOT_TOKEN==='string' && DISCORD_BOT_TOKEN && secret===DISCORD_BOT_TOKEN.trim()) hints.push('DISCORD_CLIENT_SECRET に bot のトークンが入っています（Developer Portal の OAuth2 にある Client Secret を入れてください）');
+  else if(secret && secret.length>40) hints.push(`DISCORD_CLIENT_SECRET が長すぎます（${secret.length}文字。Client Secret は通常32文字なので、bot のトークンではありませんか？）`);
+  else if(secret && secret.length<20) hints.push(`DISCORD_CLIENT_SECRET が短すぎます（${secret.length}文字。コピー漏れの可能性があります）`);
+  const rawSecret = String(process.env.DISCORD_CLIENT_SECRET||'');
+  if(rawSecret!==secret) hints.push('DISCORD_CLIENT_SECRET の前後に空白・改行・引用符が付いていました（自動で取り除いて試しています）');
+  const envId = envTrim('DISCORD_CLIENT_ID');
+  if(envId && discordClient?.user?.id && envId!==discordClient.user.id) hints.push(`DISCORD_CLIENT_ID(${envId}) が bot のID(${discordClient.user.id}) と違います。Client Secret が同じアプリのものか確認してください`);
+  return {clientId:dashClientId(), secretLength:secret.length, hints};
+}
 
 // 署名付きCookie（サーバーを再起動してもログインが切れない）
 function signPayload(obj){
@@ -1757,7 +1812,7 @@ app.get('/auth/discord/callback', async(req,res)=>{
   setCookie(res,'oauth_state','',0);
   try{
     const tok = await axios.post('https://discord.com/api/oauth2/token', new URLSearchParams({
-      client_id:dashClientId(), client_secret:process.env.DISCORD_CLIENT_SECRET, grant_type:'authorization_code', code, redirect_uri:dashRedirectUri(),
+      client_id:dashClientId(), client_secret:dashClientSecret(), grant_type:'authorization_code', code, redirect_uri:dashRedirectUri(),
     }).toString(), {headers:{'Content-Type':'application/x-www-form-urlencoded'},timeout:10000});
     const me = await axios.get('https://discord.com/api/users/@me',{headers:{Authorization:`Bearer ${tok.data.access_token}`},timeout:10000});
     const u = me.data;
@@ -1766,7 +1821,15 @@ app.get('/auth/discord/callback', async(req,res)=>{
     console.log(`[Dashboard] ログイン: ${u.username} (${u.id})`);
     res.redirect(saved.next||'/dashboard');
   }catch(e){
+    const errCode = e.response?.data?.error;
     console.error('[Dashboard] ログインエラー:', e.response?.data||e.message);
+    if(errCode==='invalid_client'){
+      const dg = diagnoseClientAuth();
+      console.error(`[Dashboard] 診断: client_id=${dg.clientId} / Client Secretの長さ=${dg.secretLength}文字`);
+      dg.hints.forEach(x=>console.error('[Dashboard] 診断: '+x));
+      return res.status(500).send('ログインに失敗したよ…（Client ID と Client Secret の組み合わせが違うみたい。環境変数 DISCORD_CLIENT_SECRET に、Developer Portal の OAuth2 にある Client Secret を入れ直してね。bot のトークンとは別の値だよ）');
+    }
+    if(errCode==='invalid_grant') return res.status(500).send('ログインに失敗したよ…（リダイレクトURLが Developer Portal の登録と一致していないか、認可コードの有効期限切れかも。もう一度試してね）');
     res.status(500).send('ログインに失敗したよ…（リダイレクトURLとClient Secretの設定を確認してね）');
   }
 });
@@ -1949,7 +2012,7 @@ app.post('/webhook', async (req,res) => {
 });
 
 
-app.post('/bbs-webhook',async(req,res)=>{try{const{event_time,name,no,content,channel}=req.body;if(!name||!content){res.status(400).json({error:'Invalid BBS webhook data'});return;}if(discordClient){const ch=await discordClient.channels.fetch(DISCORD_BBS_CHANNEL_ID).catch(()=>null);if(ch){const jst=event_time?new Date(event_time).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):new Date().toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'});await ch.send({embeds:[{title:name,description:content,color:0x5cb85c,fields:[no!=null?{name:'No',value:String(no),inline:true}:null,channel?{name:'チャンネル',value:channel,inline:true}:null].filter(Boolean),footer:{text:`BBS | ${jst}`}}]});}}res.status(200).json({status:'success'});}catch(e){console.error('[BBS]エラー:',e.message);res.status(500).json({error:'Internal server error'});}});
+app.post('/bbs-webhook',async(req,res)=>{try{const{event_time,name,no,content,channel}=req.body;if(!name||!content){res.status(400).json({error:'Invalid BBS webhook data'});return;}if(discordClient){const jst=event_time?new Date(event_time).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):new Date().toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'});const embed={title:name,description:content,color:0x5cb85c,fields:[no!=null?{name:'No',value:String(no),inline:true}:null,channel?{name:'チャンネル',value:channel,inline:true}:null].filter(Boolean),footer:{text:`BBS | ${jst}`}};const rows=(await dbQuery("SELECT channel_id FROM guild_channels WHERE channel_type='bbs'")).rows;for(const row of rows){const ch=await discordClient.channels.fetch(row.channel_id).catch(()=>null);if(ch)await ch.send({embeds:[embed]}).catch(e=>console.error('[BBS]送信エラー:',e.message));}}res.status(200).json({status:'success'});}catch(e){console.error('[BBS]エラー:',e.message);res.status(500).json({error:'Internal server error'});}});
 
 app.get('/',(req,res)=>res.json({status:'OK',message:'ぼくは元気に稼働中！',timestamp:new Date().toISOString(),dbAvailable}));
 
@@ -2705,7 +2768,7 @@ async function sendToDiscord(content) {
 // Embedでwebhook送信
 // opts: { title, description, color, fields:[{name,value,inline}], footer }
 async function sendToDiscordEmbed(opts) {
-  if(!DISCORD_WEBHOOK_URL) return null;
+  if(!discordClient) return [];
   const embed = {
     title: opts.title || null,
     description: opts.description || null,
@@ -2713,13 +2776,20 @@ async function sendToDiscordEmbed(opts) {
   };
   if(opts.fields?.length) embed.fields = opts.fields;
   if(opts.footer) embed.footer = { text: opts.footer };
+  const ids = [];
   try{
-    const res = await axios.post(DISCORD_WEBHOOK_URL+'?wait=true',
-      { embeds: [embed] },
-      { headers: { 'Content-Type': 'application/json' } }
-    );
-    return res.data.id || null;
-  } catch(e){ console.error('[Discord] Embed送信エラー:', e.message); return null; }
+    // /chatwork でチャンネルを設定したサーバーすべてに送る（設定が無ければ何も送らない）
+    const rows = (await dbQuery("SELECT channel_id FROM guild_channels WHERE channel_type='chatwork'")).rows;
+    for(const row of rows){
+      try{
+        const ch = await discordClient.channels.fetch(row.channel_id).catch(()=>null);
+        if(!ch) continue;
+        const m = await ch.send({ embeds: [embed] });
+        if(m?.id) ids.push(m.id);
+      }catch(e){ console.error('[Discord] Embed送信エラー:', e.message); }
+    }
+  }catch(e){ console.error('[Discord] Embed送信エラー:', e.message); }
+  return ids;
 }
 
 // Discordクライアントからチャンネルにembedを送る
@@ -2927,18 +2997,9 @@ if(DISCORD_BOT_TOKEN){
           '`/contact [message]` - 管理者に問い合わせる（専用チャンネルが作られるよ）',
           '「メッセージを長押し → アプリ → 管理者にこっそり報告」 - 問題のあるメッセージを管理者にだけ報告する（報告したことは他の人には見えないよ）',
           '`/event add/list/delete` - イベント管理',
+          '`/rank` - レベル・XPの確認（/leveling でチャンネルを設定したサーバーで使えるよ）',
           '',
           '`/join` / `/leave` - VCに参加・退出',
-          '`/speaker [id]` - 話者変更',
-          '`/speaker-list` - 話者一覧',
-          '`/pitch` / `/speed` / `/intonation` - 音声設定',
-          '`/dictionary-add` / `/dictionary-list` / `/dictionary-remove` - 読み上げ辞書',
-          '',
-          '**経済（指定サーバーのみ）**',
-          '`/work` - 仕事をする',
-          '`/job` / `/job-set` / `/job-info` - 職業確認・変更',
-          '`/money` / `/money-send` - 所持金確認・送金',
-          '`/bank` / `/bank-deposit` / `/bank-withdraw` - 銀行',
           '',
           '**管理者専用**',
           '`/clear [count]` - メッセージを指定数削除',
@@ -3469,7 +3530,7 @@ if(DISCORD_BOT_TOKEN){
       // ── rank ──
       if(cmd==='rank'){
         if(!interaction.guild){await replyErr('サーバー内でのみ使えるよ');return;}
-        if(interaction.guild.id!==ALLOWED_GUILD_ID){await replyErr('このコマンドは指定サーバーでのみ使えるよ');return;}
+        if(!(await getGuildChannel(interaction.guild.id,'leveling'))){await replyErr('このサーバーではレベリングが有効になっていないよ。管理者が /leveling でレベルアップ通知チャンネルを設定すると使えるよ');return;}
         const r=await dbQuery('SELECT xp,level FROM discord_levels WHERE guild_id=$1 AND user_id=$2',[interaction.guild.id,interaction.user.id]);
         if(!r.rowCount){await reply('まだXPがないよ！メッセージを送るとXPが貯まるよ',{title:'ランク',color:0x7289da});return;}
         const {xp,level}=r.rows[0];
@@ -3612,11 +3673,6 @@ if(DISCORD_BOT_TOKEN){
       if(message.author.id === DISCORD_BOT_USER_ID) return;
       if(message.author.id === discordClient.user?.id) return;
 
-      // ━━ 許可サーバー以外ではサーバー内機能を全て無効（DMは対象外なので素通り） ━━
-      // ※ メッセージ反応（おみくじ等）はどのサーバーでも動く
-      // XP加算・CW転送・投稿規制は許可サーバーのみ
-      const isAllowedGuild = !message.guild || message.guild.id === ALLOWED_GUILD_ID;
-
       const content = message.content || '';
       if(!content && !(message.attachments && message.attachments.size>0)) return;
 
@@ -3624,9 +3680,9 @@ if(DISCORD_BOT_TOKEN){
       const isAdmin = isDM ? false : (message.member?.permissions?.has(PermissionFlagsBits.ManageMessages)||false);
       const trimmed = content.trim();
 
-      // ━━ メッセージ反応（ALLOWED_GUILDかつ公開チャンネルのみ、DMは除外） ━━
+      // ━━ メッセージ反応（公開チャンネルのみ。DMは除外。どのサーバーでも動く） ━━
       // プライベートチャンネル判定: @everyoneがViewChannelを持っていないチャンネルは非公開
-      const isPublicChannel = !isDM && message.guild && message.guild.id === ALLOWED_GUILD_ID && (() => {
+      const isPublicChannel = !isDM && message.guild && (() => {
         const everyonePerms = message.channel.permissionsFor(message.guild.roles.everyone);
         return everyonePerms?.has(PermissionFlagsBits.ViewChannel) ?? false;
       })();
@@ -3654,8 +3710,8 @@ if(DISCORD_BOT_TOKEN){
         }
       }
 
-      // ━━ サーバー内のみ: XP加算・NGワードチェック・投稿規制（許可サーバーのみ） ━━
-      if(!isDM && !message.author.bot && isAllowedGuild){
+      // ━━ サーバー内: メッセージ数集計・XP加算（/leveling設定済みのサーバーのみ）・NGワードチェック・投稿規制（すべてのサーバー） ━━
+      if(!isDM && !message.author.bot){
         // 総メッセージ数カウントアップ
         dbQuery(`INSERT INTO discord_message_counts (guild_id,count) VALUES ($1,1)
           ON CONFLICT (guild_id) DO UPDATE SET count=discord_message_counts.count+1`,
@@ -3680,7 +3736,9 @@ if(DISCORD_BOT_TOKEN){
         }
       }
       // ━━ Chatwork連携チャンネルのみ: CW転送（全ユーザー・全bot対象） ━━
-      if(!isDM && message.channel.id === DISCORD_BRIDGE_CHANNEL_ID){
+      // /chatwork で設定したチャンネルだけがChatworkと連携する
+      const bridgeChId = isDM ? null : await getGuildChannel(message.guild.id,'chatwork');
+      if(!isDM && bridgeChId && message.channel.id === bridgeChId){
         // 自分のwebhookが送ったメッセージはスキップ（ループ防止）
         // webhookId が一致する場合は無条件でスキップ
         if(DISCORD_WEBHOOK_ID && message.webhookId === DISCORD_WEBHOOK_ID) return;
@@ -3709,22 +3767,7 @@ if(DISCORD_BOT_TOKEN){
       }
     } catch(e){ console.error('[Discord] MessageCreate エラー:',e.message); }
   });
-  discordClient.on(Events.GuildMemberAdd,async(member)=>{
-    if(member.guild.id!==ALLOWED_GUILD_ID)return;
-    try{
-      // /join-noticeで設定したチャンネル優先、なければ固定チャンネル
-      const chId = await getGuildChannel(member.guild.id,'join_notice') || DISCORD_WELCOME_CHANNEL_ID;
-      const ch=await discordClient.channels.fetch(chId).catch(()=>null);
-      if(!ch)return;
-      await member.guild.members.fetch();
-      const cnt=member.guild.members.cache.filter(m=>!m.user.bot).size;
-      await ch.send({embeds:[{
-        title:`${member.displayName}さんこんにちは！`,
-        description:`現在のサーバーメンバーは**${cnt}人**です！\n<#${DISCORD_RULES_CHANNEL_ID}> の確認と <#${DISCORD_INTRO_CHANNEL_ID}> をお願いします！`,
-        color:0x7289da,thumbnail:{url:member.user.displayAvatarURL()}
-      }]});
-    }catch(e){console.error('[Discord]ようこそ:',e.message);}
-  });
+  discordClient.on(Events.GuildMemberAdd, handleGuildMemberAdd);
 
   // 全チャンネルのログをlogチャンネルに送信
   discordClient.on(Events.MessageCreate, async(msg)=>{
@@ -4290,6 +4333,7 @@ app.listen(port, async()=>{
   console.log('DB接続:', dbOk?'成功':'失敗');
   if(dbOk){
     await initializeDatabase();
+    await seedHomeGuildChannels();
     // 起動時にChatwork名前を正常に戻す
     try{
       const p=new URLSearchParams(); p.append('name',BOT_NORMAL_NAME); if(BOT_NORMAL_ORG) p.append('organization_name',BOT_NORMAL_ORG);

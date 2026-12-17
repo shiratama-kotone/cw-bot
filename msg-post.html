@@ -3,395 +3,228 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>メッセージ送信</title>
+<title>ダッシュボード</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:#1a202c;color:#e2e8f0;font-family:'Segoe UI',sans-serif;padding:16px}
-.tabs{display:flex;gap:8px;margin-bottom:16px}
+body{background:#1a202c;color:#e2e8f0;font-family:'Segoe UI',sans-serif;padding:16px;max-width:960px;margin:0 auto}
+header{display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+header .title{font-size:20px;font-weight:bold}
+header .spacer{flex:1}
+header a{color:#63b3ed;font-size:13px;text-decoration:none}
+header a:hover{text-decoration:underline}
+#user{display:flex;align-items:center;gap:6px;font-size:13px;color:#a0aec0}
+#user img{width:24px;height:24px;border-radius:50%}
+label{font-size:13px;color:#a0aec0}
+select,input[type=text]{padding:8px;background:#2d3748;color:#e2e8f0;border:1px solid #4a5568;border-radius:6px;font-size:14px}
+.bar{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.bar select{min-width:220px}
+.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
 .tab{padding:8px 20px;border-radius:6px;cursor:pointer;background:#2d3748;border:none;color:#e2e8f0;font-size:14px}
 .tab.active{background:#4299e1}
-.section{flex-direction:column;gap:10px}
-label{font-size:13px;color:#a0aec0;margin-bottom:2px}
-select,input,textarea{width:100%;padding:8px;background:#2d3748;color:#e2e8f0;border:1px solid #4a5568;border-radius:6px;font-size:14px}
-textarea{height:100px;resize:vertical}
-.send-btn{padding:10px;background:#4299e1;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;font-weight:bold}
-.send-btn:hover{background:#3182ce}
-.msg-area{background:#2d3748;border-radius:8px;padding:10px;height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;border:1px solid #4a5568}
-.msg-item{display:flex;gap:8px;align-items:flex-start}
-.msg-avatar{width:32px;height:32px;border-radius:50%;background:#4a5568;object-fit:cover;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:12px;color:#e2e8f0}
-.msg-content{flex:1;min-width:0}
-.msg-name{font-size:11px;color:#a0aec0;margin-bottom:2px}
-.msg-body{font-size:13px;white-space:pre-wrap;word-break:break-word}
-.msg-time{font-size:10px;color:#718096;margin-top:2px}
-.status{font-size:13px;padding:6px;border-radius:4px;display:none}
+.card{background:#2d3748;border:1px solid #4a5568;border-radius:8px;padding:14px;margin-bottom:14px}
+.card h2{font-size:15px;margin-bottom:6px}
+.card .hint{font-size:12px;color:#a0aec0;margin-bottom:10px;line-height:1.5}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.stat{background:#2d3748;border:1px solid #4a5568;border-radius:8px;padding:12px}
+.stat .n{font-size:22px;font-weight:bold}
+.stat .l{font-size:12px;color:#a0aec0;margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #3a4658}
+th{color:#a0aec0;font-weight:normal}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.row input[type=text]{flex:1;min-width:180px}
+.item{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #3a4658;font-size:13px}
+.item .main{flex:1;word-break:break-all}
+.item code{background:#1a202c;padding:2px 6px;border-radius:4px}
+.badge{background:#4a5568;font-size:11px;padding:2px 6px;border-radius:4px}
+button.act{padding:6px 12px;background:#4299e1;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px}
+button.act:hover{background:#3182ce}
+button.danger{background:#e53e3e}
+button.danger:hover{background:#c53030}
+button.gray{background:#4a5568}
+.check{display:flex;align-items:center;gap:4px;font-size:13px;color:#a0aec0}
+.status{font-size:13px;padding:6px 10px;border-radius:4px;display:none;margin-bottom:10px}
 .status.ok{background:#2f855a;display:block}
 .status.ng{background:#c53030;display:block}
-.badge{background:#4a5568;font-size:11px;padding:2px 6px;border-radius:4px;margin-left:4px}
-.emoji-bar{display:flex;flex-wrap:wrap;gap:4px;max-height:80px;overflow-y:auto}
-.emoji-btn{background:#2d3748;border:none;cursor:pointer;padding:2px;border-radius:4px}
-.row{display:flex;gap:8px}
-.row>*{flex:1}
-
-.bbs-topic{background:#2d3748;border:1px solid #4a5568;border-radius:6px;padding:8px;font-size:13px;white-space:pre-wrap;word-break:break-word}
-.bbs-badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;margin-right:4px}
-.bbs-badge.ok{background:#2f855a}
-.bbs-badge.ng{background:#c53030}
-.bbs-post{border-bottom:1px solid #3a4658;padding-bottom:6px}
-.bbs-post.deleted{opacity:.5}
-.bbs-head{font-size:11px;color:#a0aec0;display:flex;flex-wrap:wrap;gap:6px;align-items:baseline}
-.bbs-name{font-weight:bold;font-size:12px;color:#e2e8f0}
-.bbs-role{background:#4a5568;border-radius:3px;padding:0 4px}
-.bbs-body{font-size:13px;white-space:pre-wrap;word-break:break-word;margin-top:2px}
-.sub-btn{padding:10px;background:#4a5568;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;width:100%}
-.sub-btn:hover{background:#718096}
-.counter{font-size:11px;color:#718096;text-align:right}
-.check{display:flex;align-items:center;gap:6px;font-size:13px;color:#a0aec0}
-.check input{width:auto}
+.empty{color:#718096;font-size:13px;padding:6px 0}
 </style>
 </head>
 <body>
-<div class="tabs">
-  <button class="tab active" onclick="switchTab('cw')">Chatwork</button>
-  <button class="tab" onclick="switchTab('dc')">Discord</button>
-  <button class="tab" onclick="switchTab('bbs')">掲示板</button>
-</div>
+<header>
+  <div class="title">ダッシュボード</div>
+  <div class="spacer"></div>
+  <a id="owner-link" href="/msg-post" style="display:none">メッセージ送信</a>
+  <div id="user"></div>
+  <a href="/logout">ログアウト</a>
+</header>
 <div id="msg" class="status"></div>
-
-<!-- Chatwork -->
-<div id="sec-cw" class="section" style="display:flex">
-  <label>ルーム・DM</label>
-  <select id="cw-room" onchange="onCwRoomChange()">
-    <option value="">読み込み中...</option>
-  </select>
-  <div class="msg-area" id="cw-preview"><span style="color:#718096;font-size:12px">ルームを選択するとメッセージが表示されるよ</span></div>
-  <label>メッセージ</label>
-  <textarea id="cw-msg" placeholder="送信内容"></textarea>
-  <button class="send-btn" onclick="sendCw()">Chatworkに送信</button>
+<div class="bar"><label for="guild-select">サーバー</label><select id="guild-select"></select></div>
+<div class="tabs">
+  <button class="tab active" data-tab="overview">概要</button>
+  <button class="tab" data-tab="ng">NGワード</button>
+  <button class="tab" data-tab="channels">チャンネル設定</button>
 </div>
-
-<!-- Discord -->
-<div id="sec-dc" class="section" style="display:none">
-  <label>サーバー</label>
-  <select id="dc-guild" onchange="onGuildChange()">
-    <option value="">-- サーバーを選択 --</option>
-  </select>
-  <label>またはサーバーIDを直接入力 <span class="badge">入力するとこちらが優先</span></label>
-  <input id="dc-guild-manual" type="text" placeholder="サーバーID" oninput="onManualGuildInput()">
-  <label>チャンネル</label>
-  <select id="dc-channel" onchange="onDcChannelChange()">
-    <option value="">-- チャンネルを選択 --</option>
-  </select>
-  <label>またはユーザーID（DM送信）<span class="badge">入力するとDM優先</span></label>
-  <input id="dc-user-id" type="text" placeholder="DiscordユーザーID" oninput="onDcUserInput()">
-  <div class="msg-area" id="dc-preview"><span style="color:#718096;font-size:12px">チャンネルを選択するとメッセージが表示されるよ</span></div>
-  <label>メッセージ <span class="badge">コマンドも送信可</span></label>
-  <textarea id="dc-msg" placeholder="送信内容"></textarea>
-  <label>ファイル添付（任意）</label>
-  <input id="dc-file" type="file" multiple>
-  <label>絵文字 <span class="badge">クリックで挿入</span></label>
-  <div id="emoji-bar" class="emoji-bar"><span style="color:#718096;font-size:12px">サーバーを選択すると表示されるよ</span></div>
-  <button class="send-btn" onclick="sendDc()">Discordに送信</button>
-</div>
-
-<!-- 掲示板 -->
-<div id="sec-bbs" class="section" style="display:none">
-  <div class="row">
-    <div>
-      <label>掲示板</label>
-      <select id="bbs-channel" onchange="loadBbs()">
-        <option value="/api">雑談</option>
-        <option value="/api/battle">バトルスタジアム</option>
-      </select>
-    </div>
-    <div style="flex:0 0 90px;align-self:flex-end"><button class="sub-btn" onclick="loadBbs()">更新</button></div>
-  </div>
-  <label>トピック</label>
-  <div id="bbs-topic" class="bbs-topic">（未取得）</div>
-  <div id="bbs-restriction"></div>
-  <div class="msg-area" id="bbs-posts" style="height:340px"><span style="color:#718096;font-size:12px">タブを開くと最新30件を取得するよ</span></div>
-  <div class="row">
-    <div><label>名前（50文字まで）</label><input id="bbs-name" type="text" maxlength="50" placeholder="名前"></div>
-    <div><label>パスワード <span class="badge">IDの生成に使われるよ</span></label><input id="bbs-pass" type="password" placeholder="パスワード" autocomplete="off"></div>
-  </div>
-  <label>内容 <span class="badge">コマンドも送信可</span></label>
-  <textarea id="bbs-content" maxlength="1000" placeholder="投稿内容（1000文字まで）" oninput="updateBbsCounter()"></textarea>
-  <div class="counter" id="bbs-counter">0/1000</div>
-  <label class="check"><input id="bbs-remember" type="checkbox" onchange="onBbsRememberChange()"> この端末に名前とパスワードを記憶する</label>
-  <button class="send-btn" id="bbs-send" onclick="sendBbs()">掲示板に送信</button>
-</div>
+<div id="content"></div>
 
 <script>
-// ログインの有効期限が切れて（APIが401を返して）いたら、ログイン画面へ移動する
-function goLoginMsgPost(){ location.href='/login?next='+encodeURIComponent('/msg-post'); }
-const _origFetch=window.fetch.bind(window);
-window.fetch=async function(u,o){
-  const r=await _origFetch(u,o);
-  if(r&&r.status===401&&typeof u==='string'&&u.charAt(0)==='/') goLoginMsgPost();
-  return r;
-};
-function switchTab(t){
-  const tabs=['cw','dc','bbs'];
-  document.querySelectorAll('.tab').forEach((b,i)=>b.classList.toggle('active',tabs[i]===t));
-  tabs.forEach(id=>document.getElementById('sec-'+id).style.display='none');
-  document.getElementById('sec-'+t).style.display='flex';
-  // 掲示板は初めて開いたときに取得（休止中のサーバーを起こしすぎないため）
-  if(t==='bbs'&&!bbsLoaded){ bbsLoaded=true; loadBbs(); }
-}
-function showMsg(m,ok){const el=document.getElementById('msg');el.textContent=m;el.className='status '+(ok?'ok':'ng');setTimeout(()=>el.className='status',4000);}
+const $=id=>document.getElementById(id);
+let me=null, guildId=null, currentTab='overview', msgTimer=null;
 
-// ── Chatwork ──
-async function loadCwRooms(){
-  const sel=document.getElementById('cw-room');
-  try{
-    const r=await fetch('/api/cw/rooms'); const rooms=await r.json();
-    sel.innerHTML='<option value="">-- ルームを選択 --</option>';
-    rooms.sort((a,b)=>a.name.localeCompare(b.name,'ja')).forEach(rm=>{
-      const o=document.createElement('option');
-      o.value=rm.id;
-      o.textContent=(rm.type==='direct'?'DM: ':rm.type==='my'?'マイ: ':'')+rm.name+(rm.unread>0?' ('+rm.unread+')':'');
-      sel.appendChild(o);
-    });
-  }catch(e){sel.innerHTML='<option value="">取得失敗</option>';}
-}
-async function onCwRoomChange(){
-  const room=document.getElementById('cw-room').value;
-  if(!room)return;
-  await loadCwMessages(room);
-}
-async function loadCwMessages(room){
-  const preview=document.getElementById('cw-preview');
-  preview.innerHTML='<span style="color:#a0aec0;font-size:12px">読み込み中...</span>';
-  try{
-    const r=await fetch('/api/cw/messages?room='+room);
-    const msgs=await r.json();
-    if(!msgs.length){preview.innerHTML='<span style="color:#718096;font-size:12px">メッセージなし</span>';return;}
-    preview.innerHTML='';
-    msgs.forEach(m=>{
-      const d=document.createElement('div');d.className='msg-item';
-      const t=new Date(m.time*1000).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
-      d.innerHTML='<div class="msg-avatar">'+m.name.charAt(0)+'</div><div class="msg-content"><div class="msg-name">'+escHtml(m.name)+'</div><div class="msg-body">'+escHtml(m.body.substring(0,200))+'</div><div class="msg-time">'+t+'</div></div>';
-      preview.appendChild(d);
-    });
-    preview.scrollTop=preview.scrollHeight;
-  }catch(e){preview.innerHTML='<span style="color:#fc8181;font-size:12px">取得失敗: '+e.message+'</span>';}
-}
-async function sendCw(){
-  const roomid=document.getElementById('cw-room').value;
-  const msg=document.getElementById('cw-msg').value;
-  if(!roomid){showMsg('ルームを選択してね',false);return;}
-  if(!msg){showMsg('メッセージを入力してね',false);return;}
-  const btn=document.querySelector('#sec-cw .send-btn');btn.disabled=true;btn.textContent='送信中...';
-  try{
-    const r=await fetch('/msg-post',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({roomid,msg})});
-    const d=await r.json();
-    if(d.status==='success'){showMsg('送信したよ！',true);document.getElementById('cw-msg').value='';await loadCwMessages(roomid);}
-    else showMsg('エラー: '+d.message,false);
-  }catch(e){showMsg('エラー: '+e.message,false);}
-  btn.disabled=false;btn.textContent='Chatworkに送信';
-}
-
-// ── Discord ──
-async function loadGuilds(){
-  const sel=document.getElementById('dc-guild');
-  try{
-    const r=await fetch('/api/discord/guilds');const guilds=await r.json();
-    guilds.forEach(g=>{const o=document.createElement('option');o.value=g.id;o.textContent=g.name;sel.appendChild(o);});
-  }catch{}
-}
-async function onGuildChange(){
-  document.getElementById('dc-guild-manual').value='';
-  await loadGuildDetails(document.getElementById('dc-guild').value);
-}
-let manualTimer=null;
-function onManualGuildInput(){
-  clearTimeout(manualTimer);
-  const v=document.getElementById('dc-guild-manual').value.trim();
-  manualTimer=setTimeout(()=>{if(v){document.getElementById('dc-guild').value='';loadGuildDetails(v);}},500);
-}
-function onDcUserInput(){
-  // ユーザーID入力時はプレビューをDM不可表示
-  const uid=document.getElementById('dc-user-id').value.trim();
-  if(uid){document.getElementById('dc-preview').innerHTML='<span style="color:#718096;font-size:12px">DM送信はプレビュー非対応だよ</span>';}
-}
-async function loadGuildDetails(guildId){
-  const chSel=document.getElementById('dc-channel');
-  const emojiBar=document.getElementById('emoji-bar');
-  chSel.innerHTML='<option value="">読み込み中...</option>';
-  if(!guildId){chSel.innerHTML='<option value="">-- チャンネルを選択 --</option>';return;}
-  try{
-    const r=await fetch('/api/discord/channels?guild='+guildId);
-    const channels=await r.json();
-    chSel.innerHTML='<option value="">-- チャンネルを選択 --</option>';
-    channels.forEach(c=>{const o=document.createElement('option');o.value=c.id;o.textContent='#'+c.name;chSel.appendChild(o);});
-  }catch{chSel.innerHTML='<option value="">取得失敗</option>';}
-  try{
-    const r=await fetch('/api/discord/emojis?guild='+guildId);const emojis=await r.json();
-    emojiBar.innerHTML='';
-    if(!emojis.length){emojiBar.innerHTML='<span style="color:#718096;font-size:12px">絵文字なし</span>';return;}
-    emojis.forEach(e=>{
-      const btn=document.createElement('button');btn.className='emoji-btn';btn.title=e.name;
-      if(e.url){const img=document.createElement('img');img.src=e.url;img.style.cssText='width:20px;height:20px;vertical-align:middle';btn.appendChild(img);}
-      else btn.textContent=e.char;
-      btn.onclick=()=>{const ta=document.getElementById('dc-msg');const ins=e.code||e.char;const s=ta.selectionStart;ta.value=ta.value.substring(0,s)+ins+ta.value.substring(ta.selectionEnd);ta.selectionStart=ta.selectionEnd=s+ins.length;ta.focus();};
-      emojiBar.appendChild(btn);
-    });
-  }catch{}
-}
-async function onDcChannelChange(){
-  const ch=document.getElementById('dc-channel').value;
-  if(!ch)return;
-  await loadDcMessages(ch);
-}
-async function loadDcMessages(channelId){
-  const preview=document.getElementById('dc-preview');
-  preview.innerHTML='<span style="color:#a0aec0;font-size:12px">読み込み中...</span>';
-  try{
-    const r=await fetch('/api/discord/messages?channel='+channelId);
-    const msgs=await r.json();
-    if(!msgs.length){preview.innerHTML='<span style="color:#718096;font-size:12px">メッセージなし</span>';return;}
-    preview.innerHTML='';
-    [...msgs].reverse().forEach(m=>{
-      const d=document.createElement('div');d.className='msg-item';
-      const t=new Date(m.time*1000).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
-      const avatarHtml=m.avatar?'<img class="msg-avatar" src="'+escHtml(m.avatar)+'" onerror="this.remove()">':'<div class="msg-avatar">'+escHtml((m.name||'?').charAt(0))+'</div>';
-      d.innerHTML=avatarHtml+'<div class="msg-content"><div class="msg-name">'+escHtml(m.name)+'</div><div class="msg-body">'+escHtml((m.body||'').substring(0,200))+'</div><div class="msg-time">'+t+'</div></div>';
-      preview.appendChild(d);
-    });
-    preview.scrollTop=preview.scrollHeight;
-  }catch(e){preview.innerHTML='<span style="color:#fc8181;font-size:12px">取得失敗: '+e.message+'</span>';}
-}
-async function sendDc(){
-  const channelId=document.getElementById('dc-channel').value;
-  const userId=document.getElementById('dc-user-id').value.trim();
-  const msg=document.getElementById('dc-msg').value;
-  const files=document.getElementById('dc-file').files;
-  if(!msg&&files.length===0){showMsg('メッセージかファイルを入力してね',false);return;}
-  if(!userId&&!channelId){showMsg('チャンネルかユーザーIDを入力してね',false);return;}
-  const btn=document.querySelector('#sec-dc .send-btn');btn.disabled=true;btn.textContent='送信中...';
-  try{
-    if(files.length>0){
-      const fd=new FormData();
-      if(userId)fd.append('userId',userId);else fd.append('channelId',channelId);
-      if(msg)fd.append('content',msg);
-      for(const f of files)fd.append('files',f);
-      const r=await fetch('/api/discord/send-with-files',{method:'POST',body:fd});
-      const d=await r.json();
-      if(d.status==='success'){showMsg('送信したよ！',true);document.getElementById('dc-msg').value='';if(channelId)await loadDcMessages(channelId);}
-      else showMsg('エラー: '+d.message,false);
-    }else if(userId){
-      const r=await fetch('/api/discord/dm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({userId,content:msg})});
-      const d=await r.json();
-      if(d.status==='success'){showMsg('DMを送信したよ！',true);document.getElementById('dc-msg').value='';}
-      else showMsg('エラー: '+d.message,false);
-    }else{
-      const r=await fetch('/api/discord/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({channelId,content:msg})});
-      const d=await r.json();
-      if(d.status==='success'){showMsg('送信したよ！',true);document.getElementById('dc-msg').value='';await loadDcMessages(channelId);}
-      else showMsg('エラー: '+d.message,false);
-    }
-  }catch(e){showMsg('エラー: '+e.message,false);}
-  btn.disabled=false;btn.textContent='Discordに送信';
-}
-function escHtml(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-
-
-// ── 掲示板（認証不要のAPIだけを使う。CORS許可済みなのでブラウザから直接呼ぶ） ──
-const BBS_BASE='https://yuyuyu-made-bbs-server.onrender.com';
-const BBS_ROLES=['','スピーカー','マネージャー','サミット','運営'];
-let bbsLoaded=false;
-function bbsPath(){return document.getElementById('bbs-channel').value;}
-async function bbsFetch(path,opts){
-  // 休止中のサーバーは起動に時間がかかるので、60秒まで待つ
-  const ctrl=new AbortController(); const timer=setTimeout(()=>ctrl.abort(),60000);
-  try{return await fetch(BBS_BASE+path,Object.assign({},opts||{},{signal:ctrl.signal}));}
-  finally{clearTimeout(timer);}
-}
-function bbsErrText(e){return e&&e.name==='AbortError'?'タイムアウト（サーバーが起動中かも。少し待ってから更新してね）':(e&&e.message)||String(e);}
-function bbsTime(ms){return new Date(ms).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});}
-async function loadBbs(){
-  const area=document.getElementById('bbs-posts');
-  area.innerHTML='<span style="color:#a0aec0;font-size:12px">読み込み中...（サーバーが休止中だと1分ほどかかることがあるよ）</span>';
-  try{
-    const r=await bbsFetch(bbsPath()+'?limit=30');
-    if(!r.ok) throw new Error('HTTP '+r.status);
-    renderBbs(await r.json());
-  }catch(e){
-    area.innerHTML='';
-    const s=document.createElement('span');s.style.cssText='color:#fc8181;font-size:12px';s.textContent='取得失敗: '+bbsErrText(e);area.appendChild(s);
+// 要素を作る（文字は必ずtextContentで入れるので、名前などにHTMLが含まれていても解釈されない）
+function h(tag,props,...kids){
+  const e=document.createElement(tag);
+  for(const [k,v] of Object.entries(props||{})){
+    if(k==='class') e.className=v;
+    else if(k.startsWith('on')) e.addEventListener(k.slice(2),v);
+    else if(v!==null&&v!==undefined&&v!==false) e.setAttribute(k,v===true?'':v);
   }
+  for(const c of kids.flat()) if(c!==null&&c!==undefined&&c!==false) e.append(c.nodeType?c:document.createTextNode(String(c)));
+  return e;
 }
-function renderBbs(data){
-  document.getElementById('bbs-topic').textContent=data.topic||'（トピックなし）';
-  // 規制状態
-  const rs=data.restriction||{}; const badges=[];
-  if(rs.prevent) badges.push('青ID投稿禁止中');
-  if(rs.restrict) badges.push('青ID規制中');
-  if(rs.stopActive) badges.push('stop作用中'+(rs.stopUntil?'（〜'+bbsTime(rs.stopUntil)+'）':''));
-  if(rs.prohibitActive) badges.push('prohibit作用中'+(rs.prohibitUntil?'（〜'+bbsTime(rs.prohibitUntil)+'）':''));
-  const rbox=document.getElementById('bbs-restriction'); rbox.innerHTML='';
-  (badges.length?badges:['規制なし']).forEach(b=>{const s=document.createElement('span');s.className='bbs-badge '+(badges.length?'ng':'ok');s.textContent=b;rbox.appendChild(s);});
-  // 投稿は新しい順で届くので、古い順に並べ直して表示（本文はtextContentで入れるのでHTMLとして解釈されない）
-  const area=document.getElementById('bbs-posts'); area.innerHTML='';
-  const posts=[...(data.posts||[])].reverse();
-  if(!posts.length){const s=document.createElement('span');s.style.cssText='color:#718096;font-size:12px';s.textContent='投稿なし';area.appendChild(s);return;}
-  posts.forEach(p=>{
-    const div=document.createElement('div');div.className='bbs-post'+(p.deleted?' deleted':'');
-    const head=document.createElement('div');head.className='bbs-head';
-    const no=document.createElement('span');no.textContent='#'+p.no;
-    const name=document.createElement('span');name.className='bbs-name';name.textContent=p.name;
-    if(typeof p.colorCode==='string'&&/^#[0-9a-fA-F]{3,8}$/.test(p.colorCode)) name.style.color=p.colorCode;
-    const id=document.createElement('span');id.textContent=(p.id||'')+(p.addSuffix||'');
-    head.appendChild(no);head.appendChild(name);head.appendChild(id);
-    if(p.role>=1&&BBS_ROLES[p.role]){const r=document.createElement('span');r.className='bbs-role';r.textContent=BBS_ROLES[p.role];head.appendChild(r);}
-    const t=document.createElement('span');t.textContent=p.time||'';head.appendChild(t);
-    const body=document.createElement('div');body.className='bbs-body';body.textContent=p.deleted?'（削除済み）':(p.content||'');
-    div.appendChild(head);div.appendChild(body);area.appendChild(div);
+function showMsg(m,ok){
+  const el=$('msg'); el.textContent=m; el.className='status '+(ok?'ok':'ng');
+  clearTimeout(msgTimer); msgTimer=setTimeout(()=>{el.className='status';},4000);
+}
+function goLogin(){ location.href='/login?next='+encodeURIComponent('/dashboard'); }
+async function api(path,method,body){
+  const opts={method:method||'GET',headers:{'Content-Type':'application/json'}};
+  if(body!==undefined) opts.body=JSON.stringify(body);
+  const r=await fetch(path,opts);
+  if(r.status===401){ goLogin(); throw new Error('ログインが必要です'); }
+  let d={}; try{ d=await r.json(); }catch(e){}
+  if(!r.ok) throw new Error(d.message||('エラー（HTTP '+r.status+'）'));
+  return d;
+}
+const gp=sub=>'/api/dash/guild/'+guildId+sub;
+// 操作を実行して、成功したら画面を更新する
+async function act(fn,okMsg){
+  try{ const d=await fn(); showMsg(typeof okMsg==='function'?okMsg(d):okMsg,true); await render(); }
+  catch(e){ showMsg(e.message,false); }
+}
+function card(title,hint,...kids){
+  return h('div',{class:'card'},h('h2',{},title),hint?h('div',{class:'hint'},hint):null,...kids);
+}
+function empty(t){ return h('div',{class:'empty'},t); }
+
+// ---- 概要 ----
+async function renderOverview(box){
+  const d=await api(gp('/overview'));
+  const stat=(n,l)=>h('div',{class:'stat'},h('div',{class:'n'},n),h('div',{class:'l'},l));
+  box.append(h('div',{class:'stats'},
+    stat(d.memberCount.toLocaleString(),'メンバー（人 '+d.humans+' / bot '+d.bots+'）'),
+    stat(d.textChannels+' / '+d.voiceChannels,'チャンネル（テキスト / ボイス）'),
+    stat(d.roles,'ロール'),
+    stat(d.totalMessages.toLocaleString(),'総メッセージ数（bot導入後）')));
+  const table=h('table',{},h('tr',{},h('th',{},'#'),h('th',{},'ユーザー'),h('th',{},'レベル'),h('th',{},'XP')));
+  d.levels.forEach((l,i)=>table.append(h('tr',{},h('td',{},i+1),h('td',{},l.name),h('td',{},l.level),h('td',{},l.xp.toLocaleString()))));
+  box.append(card('レベルランキング（上位10人）',null,d.levels.length?table:empty('まだデータがないよ')));
+}
+
+// ---- NGワード ----
+async function renderNg(box){
+  const d=await api(gp('/ng'));
+  // 追加フォーム
+  const input=h('input',{type:'text',placeholder:'NGワード（スペース・カンマ区切りで複数可）'});
+  const regex=h('input',{type:'checkbox'});
+  const add=()=>{
+    const v=input.value.trim(); if(!v){ showMsg('NGワードを入力してね',false); return; }
+    act(()=>api(gp('/ng/words'),'POST',{patterns:v,isRegex:regex.checked}),r=>`${r.added.length}件追加したよ`+(r.skipped.length?`（登録済み ${r.skipped.length}件）`:''));
+  };
+  input.addEventListener('keydown',e=>{ if(e.key==='Enter') add(); });
+  const words=d.words.length?d.words.map(w=>h('div',{class:'item'},
+      h('div',{class:'main'},h('code',{},w.pattern),' ',w.isRegex?h('span',{class:'badge'},'正規表現'):null),
+      h('button',{class:'act danger',onclick:()=>{ if(confirm('「'+w.pattern+'」を削除する？')) act(()=>api(gp('/ng/words/'+w.id),'DELETE'),'削除したよ'); }},'削除')))
+    :[empty('NGワードはまだないよ')];
+  box.append(card('NGワード','英語の大文字小文字、ひらがな・カタカナは区別せずに判定するよ。正規表現にチェックすると、入力全体を1つの正規表現として登録するよ。',
+    h('div',{class:'row'},input,h('label',{class:'check'},regex,'正規表現'),h('button',{class:'act',onclick:add},'追加')),
+    h('div',{style:'margin-top:10px'},...words)));
+
+  // 除外チャンネル
+  const excludedIds=new Set(d.excludeChannels.map(c=>c.id));
+  const sel=h('select',{},...d.textChannels.filter(c=>!excludedIds.has(c.id)).map(c=>h('option',{value:c.id},'#'+c.name)));
+  box.append(card('NGワードチェックの除外チャンネル','ここに入れたチャンネルでは、NGワードの判定をしないよ。',
+    ...(d.excludeChannels.length?d.excludeChannels.map(c=>h('div',{class:'item'},h('div',{class:'main'},'#'+c.name),
+      h('button',{class:'act gray',onclick:()=>act(()=>api(gp('/ng/exclude'),'POST',{channelId:c.id}),'解除したよ')},'解除'))):[empty('除外チャンネルはないよ')]),
+    sel.options.length?h('div',{class:'row'},sel,h('button',{class:'act',onclick:()=>act(()=>api(gp('/ng/exclude'),'POST',{channelId:sel.value}),'追加したよ')},'追加')):null));
+
+  // 処罰除外ユーザー
+  const uid=h('input',{type:'text',placeholder:'DiscordユーザーID（数字）'});
+  const addEx=()=>{
+    const v=uid.value.trim();
+    if(!/^\d{17,20}$/.test(v)){ showMsg('ユーザーIDは17〜20桁の数字で入力してね',false); return; }
+    act(()=>api(gp('/ng/exempt'),'POST',{userId:v}),r=>r.exempt?'除外に追加したよ':'除外を解除したよ');
+  };
+  box.append(card('処罰除外ユーザー','NGワードを送ったときの削除と警告は行うけど、タイムアウトとBANはしないユーザーだよ。',
+    ...(d.exemptUsers.length?d.exemptUsers.map(u=>h('div',{class:'item'},h('div',{class:'main'},u.name,' ',h('span',{class:'badge'},u.id)),
+      h('button',{class:'act gray',onclick:()=>act(()=>api(gp('/ng/exempt'),'POST',{userId:u.id}),'解除したよ')},'解除'))):[empty('除外ユーザーはいないよ')]),
+    h('div',{class:'row'},uid,h('button',{class:'act',onclick:addEx},'追加'))));
+
+  // 警告
+  const wt=h('table',{},h('tr',{},h('th',{},'ユーザー'),h('th',{},'警告回数'),h('th',{},'')));
+  d.warnings.forEach(w=>wt.append(h('tr',{},h('td',{},w.name),h('td',{},w.count),
+    h('td',{},h('button',{class:'act gray',onclick:()=>act(()=>api(gp('/ng/warnings/reset'),'POST',{userId:w.userId}),'リセットしたよ')},'リセット')))));
+  box.append(card('警告回数','1〜5回は警告のみ / 6〜10回はタイムアウト（1日）/ 11〜20回はタイムアウト（上限）/ 21回以上はBANだよ。',
+    d.warnings.length?wt:empty('警告されているユーザーはいないよ')));
+}
+
+// ---- チャンネル設定 ----
+async function renderChannels(box){
+  const d=await api(gp('/channels'));
+  const table=h('table',{},h('tr',{},h('th',{},'用途'),h('th',{},'チャンネル'),h('th',{},'')));
+  d.settings.forEach(s=>{
+    const sel=h('select',{},h('option',{value:''},'未設定'),...d.textChannels.map(c=>h('option',{value:c.id},'#'+c.name)));
+    sel.value=s.channelId||'';
+    if(s.channelId&&sel.value!==s.channelId){ sel.append(h('option',{value:s.channelId},'（見つからないチャンネル）')); sel.value=s.channelId; }
+    table.append(h('tr',{},h('td',{},s.label),h('td',{},sel),
+      h('td',{},h('button',{class:'act',onclick:()=>act(()=>api(gp('/channels'),'PUT',{type:s.type,channelId:sel.value||null}),sel.value?s.label+'を設定したよ':s.label+'の設定を解除したよ')},'保存'))));
   });
-  area.scrollTop=area.scrollHeight;
-}
-function updateBbsCounter(){document.getElementById('bbs-counter').textContent=document.getElementById('bbs-content').value.length+'/1000';}
-function bbsRestore(){
-  try{
-    const n=localStorage.getItem('bbs_name'),p=localStorage.getItem('bbs_pass');
-    if(n!==null){document.getElementById('bbs-name').value=n;document.getElementById('bbs-pass').value=p||'';document.getElementById('bbs-remember').checked=true;}
-  }catch(e){}
-}
-function onBbsRememberChange(){
-  if(document.getElementById('bbs-remember').checked) return;
-  try{localStorage.removeItem('bbs_name');localStorage.removeItem('bbs_pass');}catch(e){}
-}
-async function sendBbs(){
-  const name=document.getElementById('bbs-name').value.trim();
-  const pass=document.getElementById('bbs-pass').value;
-  const content=document.getElementById('bbs-content').value;
-  if(!name||!pass||!content.trim()){showMsg('名前・パスワード・内容を入力してね',false);return;}
-  const btn=document.getElementById('bbs-send');btn.disabled=true;btn.textContent='送信中...';
-  try{
-    const r=await bbsFetch(bbsPath(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,pass,content})});
-    let d={};try{d=await r.json();}catch(e){}
-    if(!r.ok){
-      showMsg('エラー('+r.status+'): '+(d.error||d.message||'送信に失敗したよ'),false);
-    }else{
-      const isCmd=typeof d.message==='string'&&d.message.startsWith('/');
-      showMsg(isCmd?'コマンドを実行したよ（'+d.message+'）':'投稿したよ！'+(d.post&&d.post.id?'（ID: '+d.post.id+'）':''),true);
-      document.getElementById('bbs-content').value='';updateBbsCounter();
-      try{
-        if(document.getElementById('bbs-remember').checked){localStorage.setItem('bbs_name',name);localStorage.setItem('bbs_pass',pass);}
-      }catch(e){}
-      await loadBbs();
-    }
-  }catch(e){
-    // 通信エラーやタイムアウトでは、投稿が届いたかどうか分からないので、再送はせず一覧を更新して確認してもらう
-    showMsg('通信エラー: '+bbsErrText(e)+'（投稿されたかもしれないので、一覧を確認してね）',false);
-    await loadBbs();
-  }
-  btn.disabled=false;btn.textContent='掲示板に送信';
+  box.append(card('チャンネル設定','各機能の通知先チャンネルを設定するよ。コマンド（/eew など）で設定した内容もここに表示されるよ。ここで設定していない機能は、このサーバーでは動かないよ（入室通知・レベリング・Chatwork連携・掲示板連携など）。',table));
 }
 
-// 初期化
-loadCwRooms();
-loadGuilds();
-bbsRestore();
+// ---- 全体 ----
+async function render(){
+  const box=$('content'); box.textContent='読み込み中...';
+  if(!guildId) return;
+  const next=h('div',{});
+  try{
+    if(currentTab==='overview') await renderOverview(next);
+    else if(currentTab==='ng') await renderNg(next);
+    else await renderChannels(next);
+    box.replaceChildren(...next.childNodes);
+  }catch(e){
+    box.replaceChildren(h('div',{class:'card'},'読み込みに失敗したよ: '+e.message));
+  }
+}
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{
+  currentTab=b.dataset.tab;
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));
+  render();
+}));
+$('guild-select').addEventListener('change',()=>{
+  guildId=$('guild-select').value;
+  try{ sessionStorage.setItem('dash_guild',guildId); }catch(e){}
+  render();
+});
+async function init(){
+  try{
+    me=await api('/api/dash/me');
+  }catch(e){ $('content').textContent='読み込みに失敗したよ: '+e.message; return; }
+  const u=$('user');
+  if(me.user.avatar) u.append(h('img',{src:me.user.avatar,alt:''}));
+  u.append(me.user.name);
+  if(me.isOwner) $('owner-link').style.display='';
+  if(!me.guilds.length){
+    $('guild-select').disabled=true;
+    $('content').replaceChildren(h('div',{class:'card'},'管理できるサーバーがないよ。botが入っていて、あなたが「サーバー管理」または「管理者」の権限を持っているサーバーだけが表示されるよ。'));
+    return;
+  }
+  me.guilds.forEach(g=>$('guild-select').append(h('option',{value:g.id},g.name)));
+  let saved=null; try{ saved=sessionStorage.getItem('dash_guild'); }catch(e){}
+  guildId=me.guilds.some(g=>g.id===saved)?saved:me.guilds[0].id;
+  $('guild-select').value=guildId;
+  render();
+}
+init();
 </script>
 </body>
 </html>
