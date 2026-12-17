@@ -178,7 +178,7 @@ async function renderChannels(box){
     table.append(h('tr',{},h('td',{},s.label),h('td',{},sel),
       h('td',{},h('button',{class:'act',onclick:()=>act(()=>api(gp('/channels'),'PUT',{type:s.type,channelId:sel.value||null}),sel.value?s.label+'を設定したよ':s.label+'の設定を解除したよ')},'保存'))));
   });
-  box.append(card('チャンネル設定','各機能の通知先チャンネルを設定するよ。コマンド（/eew など）で設定した内容もここに表示されるよ。',table));
+  box.append(card('チャンネル設定','各機能の通知先チャンネルを設定するよ。コマンド（/eew など）で設定した内容もここに表示されるよ。ここで設定していない機能は、このサーバーでは動かないよ（入室通知・レベリング・Chatwork連携・掲示板連携など）。',table));
 }
 
 // ---- 全体 ----
