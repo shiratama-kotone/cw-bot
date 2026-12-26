@@ -974,7 +974,7 @@ const CW = {
     if(sourceRoomId!==LOG_ROOM_ID) return;
     await CW.send(LOG_DESTINATION_ROOM_ID,`[info][title]${userName}[/title]${body}[/info]`).catch(()=>{});
   },
-  drawOmikuji() {
+  drawNormalOmikuji() {
     // 通常版（大凶が圧倒的に多い）
     if(Math.random()<0.002) return '湊音すぺしゃるっ！';
     const f=[{n:'大吉',w:0.01},{n:'中吉',w:0.02},{n:'吉',w:0.02},{n:'小吉',w:0.2},{n:'末吉',w:0.2},{n:'凶',w:0.5},{n:'大凶',w:99.05}];
@@ -982,7 +982,7 @@ const CW = {
     for(const x of f){ if(r<x.w) return x.n; r-=x.w; }
     return '凶';
   },
-  drawNormalOmikuji() {
+  drawOmikuji() {
     // 普通のおみくじ（均等に近い確率、大凶が極端に多くない）
     const f=[{n:'大吉',w:10},{n:'中吉',w:15},{n:'吉',w:20},{n:'小吉',w:20},{n:'末吉',w:15},{n:'凶',w:12},{n:'大凶',w:8}];
     let r=Math.random()*f.reduce((s,x)=>s+x.w,0);
@@ -3689,7 +3689,7 @@ if(DISCORD_BOT_TOKEN){
 
       if(isPublicChannel){
         if(trimmed === 'おみくじ'){
-          await message.reply(`おみくじの結果は…\n**${CW.drawOmikuji()}**\nだよっ！`).catch(()=>{});
+          await message.reply(`${CW.drawOmikuji()}`).catch(()=>{});
         }
         {
           const m = trimmed.match(/^おみくじ(\d+)連$/);
@@ -3697,7 +3697,7 @@ if(DISCORD_BOT_TOKEN){
             const n = Math.min(parseInt(m[1]), 10000);
             if(n >= 1){
               const rs = Array.from({length:n}, ()=>CW.drawOmikuji());
-              await message.reply(`おみくじ${n}連（大凶99%版）の結果は…\n**${CW.summarizeOmikuji(rs)}**\nだよっ！`).catch(()=>{});
+              await message.reply(`${n}連\n${CW.summarizeOmikuji(rs)}`).catch(()=>{});
             }
           }
         }
