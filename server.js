@@ -118,6 +118,31 @@ async function handleGuildMemberAdd(member){
   }catch(e){ console.error('[Discord]ようこそ:',e.message); }
 }
 
+// サーバーごとに入り切りできる機能（ダッシュボードの「機能のオン/オフ」にも出る）。どれも初期設定は無効。
+const GUILD_FEATURES = [
+  {key:'omikuji', label:'おみくじ', description:'「おみくじ」「おみくじ10連」の書き込みへの反応と、/normal-omikuji・/normal-omikuji-n・/omikuji-n のコマンド'},
+];
+async function isFeatureEnabled(guildId, feature){
+  try{
+    const r = await dbQuery('SELECT enabled FROM guild_features WHERE guild_id=$1 AND feature=$2',[guildId,feature]);
+    return r.rowCount>0 && r.rows[0].enabled===true;
+  }catch(e){ console.error('[Feature] 設定の取得エラー:', e.message); return false; }
+}
+async function setFeatureEnabled(guildId, feature, enabled){
+  await dbQuery(`INSERT INTO guild_features (guild_id,feature,enabled) VALUES ($1,$2,$3)
+    ON CONFLICT (guild_id,feature) DO UPDATE SET enabled=$3`,[guildId,feature,!!enabled]);
+}
+// 元のサーバーで今動いているおみくじを止めないよう、1回だけ「有効」にしておく（解除したあと再起動しても復活しない）
+async function seedHomeGuildFeatures(){
+  try{
+    const done = await dbQuery("SELECT 1 FROM bot_meta WHERE key='seed_home_guild_features_v1'");
+    if(done.rowCount) return;
+    await dbQuery('INSERT INTO guild_features (guild_id,feature,enabled) VALUES ($1,$2,TRUE) ON CONFLICT (guild_id,feature) DO NOTHING',[HOME_GUILD_ID,'omikuji']);
+    await dbQuery("INSERT INTO bot_meta (key,value) VALUES ('seed_home_guild_features_v1','done') ON CONFLICT (key) DO NOTHING");
+    console.log('[DB] 元のサーバーのおみくじを有効として移したよ');
+  }catch(e){ console.error('[DB] 機能設定の移行エラー:', e.message); }
+}
+
 // 以前は固定のチャンネルIDで動いていた機能を、/join-notice などと同じ「チャンネル設定」(guild_channels)に1回だけ移す。
 // 移したあとは、ダッシュボードやコマンドで解除しても再起動で復活しない。
 async function seedHomeGuildChannels(){
@@ -765,6 +790,14 @@ async function initializeDatabase() {
       video_id TEXT NOT NULL UNIQUE,
       notified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
 
+    // サーバーごとの機能のオン/オフ（初期設定は無効。行が無ければ無効として扱う）
+    await dbQuery(`CREATE TABLE IF NOT EXISTS guild_features (
+      id SERIAL PRIMARY KEY,
+      guild_id TEXT NOT NULL,
+      feature TEXT NOT NULL,
+      enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      UNIQUE(guild_id, feature))`);
+
     await dbQuery(`CREATE TABLE IF NOT EXISTS bot_meta (
       key TEXT PRIMARY KEY,
       value TEXT)`);
@@ -974,7 +1007,7 @@ const CW = {
     if(sourceRoomId!==LOG_ROOM_ID) return;
     await CW.send(LOG_DESTINATION_ROOM_ID,`[info][title]${userName}[/title]${body}[/info]`).catch(()=>{});
   },
-  drawNormalOmikuji() {
+  drawOmikuji() {
     // 通常版（大凶が圧倒的に多い）
     if(Math.random()<0.002) return '湊音すぺしゃるっ！';
     const f=[{n:'大吉',w:0.01},{n:'中吉',w:0.02},{n:'吉',w:0.02},{n:'小吉',w:0.2},{n:'末吉',w:0.2},{n:'凶',w:0.5},{n:'大凶',w:99.05}];
@@ -982,7 +1015,7 @@ const CW = {
     for(const x of f){ if(r<x.w) return x.n; r-=x.w; }
     return '凶';
   },
-  drawOmikuji() {
+  drawNormalOmikuji() {
     // 普通のおみくじ（均等に近い確率、大凶が極端に多くない）
     const f=[{n:'大吉',w:10},{n:'中吉',w:15},{n:'吉',w:20},{n:'小吉',w:20},{n:'末吉',w:15},{n:'凶',w:12},{n:'大凶',w:8}];
     let r=Math.random()*f.reduce((s,x)=>s+x.w,0);
@@ -1971,6 +2004,21 @@ app.post('/api/dash/guild/:gid/ng/warnings/reset', guildGuard, async(req,res)=>{
   res.json({status:'success'});
 });
 
+// ---- 機能のオン/オフ ----
+app.get('/api/dash/guild/:gid/features', guildGuard, async(req,res)=>{
+  const out = [];
+  for(const f of GUILD_FEATURES) out.push({key:f.key,label:f.label,description:f.description,enabled:await isFeatureEnabled(req.guild.id,f.key)});
+  res.json({features:out});
+});
+app.put('/api/dash/guild/:gid/features', guildGuard, async(req,res)=>{
+  const key = String(req.body?.feature||'');
+  if(!GUILD_FEATURES.some(f=>f.key===key)) return res.status(400).json({status:'error',message:'機能の種類が正しくありません'});
+  if(typeof req.body?.enabled!=='boolean') return res.status(400).json({status:'error',message:'有効/無効の指定が正しくありません'});
+  await setFeatureEnabled(req.guild.id,key,req.body.enabled);
+  dashLog(req,`機能 ${key} を${req.body.enabled?'有効':'無効'}にした`);
+  res.json({status:'success',enabled:req.body.enabled});
+});
+
 // ---- チャンネル設定 ----
 app.get('/api/dash/guild/:gid/channels', guildGuard, async(req,res)=>{
   try{
@@ -2844,6 +2892,9 @@ if(DISCORD_BOT_TOKEN){
     const cmds = [
       // ━━ 誰でも使えるコマンド ━━
       new SlashCommandBuilder().setName('help').setDescription('コマンド一覧を表示するよ'),
+      new SlashCommandBuilder().setName('omikuji-setting').setDescription('このサーバーでおみくじを使えるようにするか設定するよ（初期設定は無効）')
+        .addBooleanOption(o=>o.setName('enabled').setDescription('true=有効 / false=無効（省略すると今の設定を表示するよ）'))
+        .setDefaultMemberPermissions(ADMIN_PERM),
       new SlashCommandBuilder().setName('normal-omikuji').setDescription('普通のおみくじを引くよっ！（大凶が極端に多くないよ）'),
       new SlashCommandBuilder().setName('normal-omikuji-n').setDescription('普通のおみくじをN回引くよ（大凶が極端に多くないよ）').addIntegerOption(o=>o.setName('count').setDescription('回数（1〜10000）').setRequired(true).setMinValue(1).setMaxValue(10000)),
       new SlashCommandBuilder().setName('omikuji-n').setDescription('おみくじをN回引くよ（大凶99%版）').addIntegerOption(o=>o.setName('count').setDescription('回数（1〜10000）').setRequired(true).setMinValue(1).setMaxValue(10000)),
@@ -2981,9 +3032,9 @@ if(DISCORD_BOT_TOKEN){
       if(cmd==='help'){
         const lines=[
           '**一般コマンド**',
-          '`/normal-omikuji` - 普通のおみくじ',
-          '`/normal-omikuji-n [count]` - 普通のおみくじN連',
-          '`/omikuji-n [count]` - おみくじN連（大凶99%版）',
+          '`/normal-omikuji` - 普通のおみくじ（有効にしたサーバーのみ）',
+          '`/normal-omikuji-n [count]` - 普通のおみくじN連（有効にしたサーバーのみ）',
+          '`/omikuji-n [count]` - おみくじN連（大凶99%版・有効にしたサーバーのみ）',
           '`/yes-or-no` - yes/noをランダム回答',
           '`/wiki [word]` - Wikipedia検索',
           '`/today` - 今日の日付とイベント',
@@ -3002,6 +3053,7 @@ if(DISCORD_BOT_TOKEN){
           '`/join` / `/leave` - VCに参加・退出',
           '',
           '**管理者専用**',
+          '`/omikuji-setting [enabled]` - このサーバーでおみくじを使えるようにする・やめる（初期設定は無効）',
           '`/clear [count]` - メッセージを指定数削除',
           '`/prohibit [duration]` - 発言禁止（例: 5m, 1h）',
           '`/release` - 発言禁止解除',
@@ -3023,6 +3075,23 @@ if(DISCORD_BOT_TOKEN){
         await reply(lines.join('\n'), {title:'コマンド一覧'}); return;
       }
 
+      // ── おみくじのオン/オフ（サーバーごと。初期設定は無効）──
+      if(cmd==='omikuji-setting'){
+        if(!interaction.guild){await replyErr('サーバー内でのみ使えるよ');return;}
+        if(!isAdmin){await replyErr('管理者しか実行できないコマンドだよ！');return;}
+        const flag=interaction.options.getBoolean('enabled');
+        if(flag===null){
+          const cur=await isFeatureEnabled(interaction.guild.id,'omikuji');
+          await reply(`このサーバーのおみくじは、今は**${cur?'有効':'無効'}**だよ`,{title:'おみくじの設定'});return;
+        }
+        await setFeatureEnabled(interaction.guild.id,'omikuji',flag);
+        await reply(flag?'このサーバーでおみくじを**有効**にしたよ。「おみくじ」「おみくじ10連」と書き込んだり、/normal-omikuji などのコマンドで引けるよ':'このサーバーでおみくじを**無効**にしたよ',{title:'おみくじの設定',color:flag?0x2ecc71:0x95a5a6});
+        return;
+      }
+      // おみくじ系は、有効にしたサーバーだけで使える（DMはサーバーの設定が無いのでそのまま使える）
+      if((cmd==='normal-omikuji'||cmd==='normal-omikuji-n'||cmd==='omikuji-n') && interaction.guild && !(await isFeatureEnabled(interaction.guild.id,'omikuji'))){
+        await replyErr('このサーバーではおみくじが有効になっていないよ。管理者が /omikuji-setting で有効にできるよ'); return;
+      }
       // ── おみくじ系スラッシュコマンド ──
       if(cmd==='normal-omikuji'){ await reply(`普通のおみくじの結果は…\n**${CW.drawNormalOmikuji()}**\nだよっ！`, {title:'普通のおみくじ'}); return; }
       if(cmd==='normal-omikuji-n'){
@@ -3688,8 +3757,11 @@ if(DISCORD_BOT_TOKEN){
       })();
 
       if(isPublicChannel){
+        // おみくじは、有効にしたサーバーだけで反応する（初期設定は無効）。おやすみ・おはよう・ゆゆゆは今までどおり
+        const omikujiTrigger = trimmed === 'おみくじ' || /^おみくじ(\d+)連$/.test(trimmed);
+        if(omikujiTrigger && await isFeatureEnabled(message.guild.id,'omikuji')){
         if(trimmed === 'おみくじ'){
-          await message.reply(`${CW.drawOmikuji()}`).catch(()=>{});
+          await message.reply(`おみくじの結果は…\n**${CW.drawOmikuji()}**\nだよっ！`).catch(()=>{});
         }
         {
           const m = trimmed.match(/^おみくじ(\d+)連$/);
@@ -3697,9 +3769,10 @@ if(DISCORD_BOT_TOKEN){
             const n = Math.min(parseInt(m[1]), 10000);
             if(n >= 1){
               const rs = Array.from({length:n}, ()=>CW.drawOmikuji());
-              await message.reply(`${n}連\n${CW.summarizeOmikuji(rs)}`).catch(()=>{});
+              await message.reply(`おみくじ${n}連（大凶99%版）の結果は…\n**${CW.summarizeOmikuji(rs)}**\nだよっ！`).catch(()=>{});
             }
           }
+        }
         }
         if(trimmed === 'おやすみ') await message.reply('おやすみ！').catch(()=>{});
         if(trimmed === 'おはよう') await message.reply('おはよう！').catch(()=>{});
@@ -4334,6 +4407,7 @@ app.listen(port, async()=>{
   if(dbOk){
     await initializeDatabase();
     await seedHomeGuildChannels();
+    await seedHomeGuildFeatures();
     // 起動時にChatwork名前を正常に戻す
     try{
       const p=new URLSearchParams(); p.append('name',BOT_NORMAL_NAME); if(BOT_NORMAL_ORG) p.append('organization_name',BOT_NORMAL_ORG);
