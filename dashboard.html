@@ -62,7 +62,7 @@ button.gray{background:#4a5568}
 <div class="tabs">
   <button class="tab active" data-tab="overview">概要</button>
   <button class="tab" data-tab="ng">NGワード</button>
-  <button class="tab" data-tab="channels">チャンネル設定</button>
+  <button class="tab" data-tab="channels">設定</button>
 </div>
 <div id="content"></div>
 
@@ -178,6 +178,12 @@ async function renderChannels(box){
     table.append(h('tr',{},h('td',{},s.label),h('td',{},sel),
       h('td',{},h('button',{class:'act',onclick:()=>act(()=>api(gp('/channels'),'PUT',{type:s.type,channelId:sel.value||null}),sel.value?s.label+'を設定したよ':s.label+'の設定を解除したよ')},'保存'))));
   });
+  // 機能のオン/オフ（初期設定はすべて無効）
+  const ft=await api(gp('/features'));
+  box.append(card('機能のオン/オフ','このサーバーで使う機能を選ぶよ。どれも最初は無効だよ。',
+    ...ft.features.map(f=>h('div',{class:'item'},
+      h('div',{class:'main'},h('strong',{},f.label),' ',h('span',{class:'badge'},f.enabled?'有効':'無効'),h('div',{class:'hint',style:'margin:4px 0 0'},f.description)),
+      h('button',{class:'act '+(f.enabled?'gray':''),onclick:()=>act(()=>api(gp('/features'),'PUT',{feature:f.key,enabled:!f.enabled}),f.label+'を'+(f.enabled?'無効':'有効')+'にしたよ')},f.enabled?'無効にする':'有効にする')))));
   box.append(card('チャンネル設定','各機能の通知先チャンネルを設定するよ。コマンド（/eew など）で設定した内容もここに表示されるよ。ここで設定していない機能は、このサーバーでは動かないよ（入室通知・レベリング・Chatwork連携・掲示板連携など）。',table));
 }
 
