@@ -1,0 +1,27 @@
+name: Auto Revert Specific Commit
+
+on:
+  schedule:
+    # JST 1/1 02:00 は UTC 12/31 17:00
+    - cron: '0 17 31 12 *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  revert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Revert specific commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git revert --no-edit 5cfa7b7669a9455811d8940d7e8b2af7768b3364
+          git push origin main
