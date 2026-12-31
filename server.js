@@ -2282,7 +2282,7 @@ async function sendDailyGreeting() {
   const tf=jst.toLocaleDateString('ja-JP',{year:'numeric',month:'long',day:'numeric'});
   const td=jst.toISOString().split('T')[0];
   const ev=await getTodaysEvents();
-  let cwMsg=`[info][title]日付変更だよ[/title]今日は${tf}だよっ！`;
+  let cwMsg=`[info][title]日付変更だよ[/title]あけましておめでとう！\n今日は${tf}だよっ！`;
   if(ev.length) ev.forEach(e=>{cwMsg+=`\n今日は${e}だよっ！`;}); cwMsg+='[/info]';
   for(const r of DIRECT_CHAT_WITH_DATE_CHANGE){
     if(mem.lastSentDates.get(r)===td) continue;
@@ -2292,7 +2292,7 @@ async function sendDailyGreeting() {
   if(discordClient){
     try{
       const ch=await discordClient.channels.fetch(DISCORD_DATE_CHANGE_CHANNEL_ID);
-      if(ch){ let dm=`日付変更！今日は${tf}だよっ！`; if(ev.length) ev.forEach(e=>{dm+=`\n今日は${e}だよっ！`;}); await ch.send(dm); }
+      if(ch){ let dm=`あけましておめでとう！今日は${tf}だよっ！`; if(ev.length) ev.forEach(e=>{dm+=`\n今日は${e}だよっ！`;}); await ch.send(dm); }
     } catch(e){ console.error('[Discord] 日付変更通知エラー:',e.message); }
   }
 }
@@ -2751,8 +2751,8 @@ async function send311(isMemorial){
 cron.schedule('0 0 0 * * *',  async()=>{await ohayosekai(); await sendDailyGreeting();},{timezone:'Asia/Tokyo'});
 cron.schedule('5 0 0 * * *',  async()=>await cleanup(),                                   {timezone:'Asia/Tokyo'});
 cron.schedule('0 0 23 * * *', async()=>await sendNightMsg(),                               {timezone:'Asia/Tokyo'});
-cron.schedule('0 55 23 * * *',async()=>await sendDailyRanking('日付変更の前のランキング'), {timezone:'Asia/Tokyo'});
-cron.schedule('0 59 23 * * *',async()=>await sendDailyRanking('今日のコメ数ランキングだよっ！'), {timezone:'Asia/Tokyo'});
+cron.schedule('0 55 23 * * *',async()=>await sendDailyRanking('2026年最後の日付変更の前のランキング'), {timezone:'Asia/Tokyo'});
+cron.schedule('0 59 23 * * *',async()=>await sendDailyRanking('2026年最後ののコメ数ランキングだよっ！'), {timezone:'Asia/Tokyo'});
 cron.schedule('0 0 6 * * *',  async()=>await sendMorningMsg(),                            {timezone:'Asia/Tokyo'});
 cron.schedule('0 0 18 * * *', async()=>await sendTomorrowWeather(),                       {timezone:'Asia/Tokyo'});
 
